@@ -8,6 +8,7 @@
 
 #[cfg(windows)]
 pub mod window_win;
+#[cfg(windows)]
 pub mod text_win;
 
 #[cfg(windows)]

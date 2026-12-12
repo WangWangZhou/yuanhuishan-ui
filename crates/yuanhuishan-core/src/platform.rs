@@ -6,6 +6,11 @@
 //! - `ScreenCapture`：抓屏（N0 后续任务，接口定型后再落）。
 //!
 //! 实现只放在平台 crate（`yuanhuishan-win32` 等），core 不感知任何 Win32 类型。
+//!
+//! `TextSystem` 的实现细节（栅格化到 `&mut [u8]`）在 [`crate::text`]，
+//! 这里重导出，便于平台层统一从 `platform` 引用三个平台契约。
+
+pub use crate::text::{NoopText, TextSystem};
 
 /// 上屏失败原因。可恢复错误，调用方自行决定重试/降级，禁止 panic。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

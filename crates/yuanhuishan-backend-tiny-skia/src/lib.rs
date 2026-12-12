@@ -134,16 +134,25 @@ impl CanvasBackend for TinySkiaBackend {
         if tw <= 0.0 || th <= 0.0 { return; }
         let w = self.pixmap.width();
         let h = self.pixmap.height();
+        // TextSystem 的契约是「画进整张预乘 RGBA 缓冲」，这里给一张同尺寸画布，
+        // 再按预乘 src-over 合回 Pixmap。后续可缩到文字包围盒，W3 先保证正确。
         let mut scratch = vec![0u8; (w * h * 4) as usize];
         ts.draw(&mut scratch, w, h, (w * 4) as usize, s, x, y, size, color);
-        // 把文字缓冲按 alpha 合成进 pixmap（预乘源 over 预乘目标）。
-        // TODO(N0/D13): 现在是「非零即覆盖」的占位实现，等 DirectWrite 接上后
-        // 换成标准 src-over 混合并补文字黄金图。
+
         let dst = self.pixmap.data_mut();
-        for (d, src) in dst.iter_mut().zip(scratch.iter()).take((w * h * 4) as usize) {
-            if *src != 0 {
-                *d = *src;
-            }
+        let (dst, _) = dst.as_chunks_mut::<4>();
+        let (src, _) = scratch.as_chunks::<4>();
+        for (d, s) in dst.iter_mut().zip(src) {
+            let sa = s[3] as u32;
+            if sa == 0 { continue; }
+            let inv = 255 - sa;
+            let over = |sc: u8, dc: u8| -> u8 {
+                ((sc as u32 * 255 + dc as u32 * inv + 127) / 255).min(255) as u8
+            };
+            d[0] = over(s[0], d[0]);
+            d[1] = over(s[1], d[1]);
+            d[2] = over(s[2], d[2]);
+            d[3] = over(s[3], d[3]);
         }
     }
 

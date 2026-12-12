@@ -815,7 +815,9 @@ version = "0.1.0"
 name = "yuanhuishan-win32"
 version = "0.1.0"
 dependencies = [
+ "tiny-skia",
  "windows 0.58.0",
+ "windows-core 0.58.0",
  "yuanhuishan-core",
  "yuanhuishan-runtime",
 ]
