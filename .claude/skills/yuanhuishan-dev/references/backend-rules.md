@@ -43,3 +43,11 @@
 - 虚线：`PathEffect::dash`；
 - 文字：`Font` + `draw_str`，用自带 FontMgr，忽略注入的 DirectWrite ts。
 - ⚠️ 上述 API 签名须对 skia-safe 0.158 文档逐个核对，未验证前不臆断。
+
+
+## 多后端扩展（v1.2.0）
+
+- 加第三/第四后端三步：新建 `crates/yuanhuishan-backend-xxx` 实现 `CanvasBackend` → runtime 加 optional 依赖 + feature → `BackendRegistry::new()` 加 cfg 分支。
+- 四道闸：boundary 绿 / 黄金图 SSIM / **trait 无新增**（改 trait=所有后端跟着改）/ 能力走 `supports()` 降级禁 panic。
+- 已预留：`BackendKind::Canvas`（Wasm）、`BackendKind::Direct2D`。
+- M0 已按双后端落地，core 无引擎类型、无工厂；旧版 `to_skia_premul` / `Canvas2D 持 Pixmap` 写法已作废。

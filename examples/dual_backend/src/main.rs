@@ -1,4 +1,4 @@
-//! 双后端同开 spike（开发文档 §14 / 计划文档 N4、D51）
+//! 多后端同开 spike（开发文档 §14 / 计划文档 M9、D51）
 //!
 //! 验证三件事：
 //!   1. `cargo build --features backend-tiny-skia,backend-skia` 两个后端能同时编进一个二进制；
@@ -10,9 +10,11 @@
 //!   - 控制面板 → skia-safe：富文本 / SVG 图标 / GPU 合成
 //!   - 跨窗口只走两条合法通道：DrawOp 指令序列 或 rgba_bytes 像素；禁止传引擎原生类型。
 
-use yuanhuishan_core::backend::{BackendKind, CanvasBackend, DrawOp, create_backend};
+use yuanhuishan_core::backend::{BackendKind, CanvasBackend, DrawOp};
+use yuanhuishan_runtime::BackendRegistry;
 use yuanhuishan_core::color::Rgba;
 use yuanhuishan_core::text::NoopText;
+use yuanhuishan_core::canvas::Canvas2D;
 
 const W: u32 = 480;
 const H: u32 = 320;
@@ -33,7 +35,7 @@ fn shared_scene() -> Vec<DrawOp> {
 /// 截图窗口：tiny-skia 后端。真实场景里这里接抓屏 BGRA + 选区拖拽。
 #[cfg(feature = "backend-tiny-skia")]
 fn run_screenshot_window(ops: &[DrawOp]) -> Option<Vec<u8>> {
-    let mut backend = create_backend(BackendKind::TinySkia, W, H)?;
+    let mut backend = REG.create(BackendKind::TinySkia, W, H)?;
     // 模拟抓屏：构造一段假 BGRA 缓冲走 from_bgra（省一次拷贝的关键路径）
     let bgra = vec![0x80u8, 0x40, 0x20, 0xFF]; // 1x1 占位，真实为屏幕尺寸
     if let Some(mut from_screen) =
@@ -49,7 +51,7 @@ fn run_screenshot_window(ops: &[DrawOp]) -> Option<Vec<u8>> {
 /// 控制面板窗口：skia 后端。真实场景里这里画富文本 / SVG / GPU 合成。
 #[cfg(feature = "backend-skia")]
 fn run_control_panel(ops: &[DrawOp]) -> Option<Vec<u8>> {
-    let mut backend = create_backend(BackendKind::Skia, W, H)?;
+    let mut backend = REG.create(BackendKind::Skia, W, H)?;
     backend.clear(Rgba::new(0, 0, 0, 0));
     backend.replay(ops, &NoopText); // skia 后端内部用自带 textlayout，忽略 NoopText
     Some(backend.rgba_bytes().to_vec())

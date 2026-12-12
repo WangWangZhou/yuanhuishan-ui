@@ -3,7 +3,7 @@
 
 use crate::canvas::Canvas2D;
 use crate::color::Rgba;
-use crate::platform::TextSystem;
+use crate::text::TextSystem;
 
 pub trait Widget {
     fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem);

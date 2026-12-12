@@ -1,0 +1,23 @@
+[package]
+name = "yuanhuishan-runtime"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "后端装配层：BackendRegistry 工厂。唯一允许同时依赖所有后端 crate 的地方，core 保持零依赖。"
+
+# ★ 为什么工厂必须在这里、不能在 core：
+#   core -> backend-tiny-skia -> core 会形成 Cargo 依赖环（Cargo 只允许 dev-dependencies 成环）。
+#   把 registry 提到独立 crate，core 只留 trait，环就断了。
+
+[features]
+default = ["backend-tiny-skia"]
+backend-tiny-skia = ["dep:yuanhuishan-backend-tiny-skia"]
+backend-skia = ["dep:yuanhuishan-backend-skia"]
+# 多后端样板 feature（尚未实现，占位以便 registry 编译期可选）
+backend-canvas = []
+backend-direct2d = []
+
+[dependencies]
+yuanhuishan-core = { path = "../yuanhuishan-core" }
+yuanhuishan-backend-tiny-skia = { path = "../yuanhuishan-backend-tiny-skia", optional = true }
+yuanhuishan-backend-skia = { path = "../yuanhuishan-backend-skia", optional = true }

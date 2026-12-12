@@ -2,3 +2,22 @@
 name = "yuanhuishan-win32"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+description = "N0 平台实现：Win32 窗口 + DirectWrite 文字 + GDI StretchDIBits 上屏"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+yuanhuishan-core = { path = "../yuanhuishan-core" }
+yuanhuishan-runtime = { path = "../yuanhuishan-runtime" }
+tiny-skia = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Direct2D",
+    "Win32_UI_WindowsAndMessaging",
+] }

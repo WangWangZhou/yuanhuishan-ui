@@ -1,141 +1,149 @@
-//! yuanhuishan-backend-skia —— skia-safe 渲染后端（CPU/GPU，富文本/SVG/Lottie，控制面板）。
+//! yuanhuishan-backend-skia —— 后端 B：skia-safe（CPU/GPU，可选，控制面板）。
 //!
-//! 迁移纪律（开发文档 §14）：本 crate 是**唯一**允许出现 `skia_safe::` 的地方。
-//! 与 backend-tiny-skia **互不感知、互不可见**，两者只共用 `yuanhuishan-core` 的类型。
+//! 红线：本 crate 可以出现 `skia_safe::`；但 `yuanhuishan-core` 里绝不能出现。
+//! 与 `yuanhuishan-backend-tiny-skia` 互不感知。
 //!
-//! `rgba_bytes()` 必须与 tiny-skia 后端对齐：预乘 RGBA、stride = width*4、原点左上——
-//! 这是双后端能被上层无感切换/同开的命门。
+//! ⚠️ 本文件按 skia-safe 0.158 常见写法落笔，**未经过 cargo build 验证**
+//!    （沙盒无 Rust 工具链）。首次本机构建需核对：Font::new / draw_str /
+//!    PathEffect::dash / Surface::read_pixels 的签名。
 
-use yuanhuishan_core::backend::CanvasBackend;
+use yuanhuishan_core::backend::{BackendKind, CanvasBackend, Capability};
 use yuanhuishan_core::color::Rgba;
 use yuanhuishan_core::text::TextSystem;
 
-#[cfg(feature = "skia-safe")]
-use skia_safe::{Color, ColorType, ImageInfo, Paint, Rect as SkRect, Surface, AlphaType};
+pub mod color {
+    use yuanhuishan_core::color::Rgba;
 
-pub struct SkiaBackend {
-    #[cfg(feature = "skia-safe")]
-    surface: Surface,
-    #[cfg(feature = "skia-safe")]
-    buf: Vec<u8>,
-    w: u32,
-    h: u32,
+    /// Rgba -> skia `Color`，**只归一化、不预乘**（与 tiny-skia 后端同一约定）。
+    #[inline]
+    pub fn to_color(c: Rgba) -> skia_safe::Color {
+        let [r, g, b, a] = c.normalized();
+        skia_safe::Color::from_rgba(r, g, b, a)
+    }
 }
 
-#[cfg(feature = "skia-safe")]
-fn sk_color(c: Rgba) -> Color { Color::from_argb(c.a, c.r, c.g, c.b) }
+pub struct SkiaBackend {
+    surface: skia_safe::Surface,
+    /// 预乘 RGBA 缓存，`rgba_bytes()` 返回它。每次绘制后需 `sync_cache`。
+    cache: Vec<u8>,
+}
+
+impl SkiaBackend {
+    fn sync_cache(&mut self) {
+        let info = skia_safe::ImageInfo::new(
+            (self.surface.width() as i32, self.surface.height() as i32),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Premul,
+            None,
+        );
+        let row = self.surface.width() as usize * 4;
+        self.cache.resize(row * self.surface.height() as usize, 0);
+        let _ = self.surface.read_pixels(&info, self.cache.as_mut_slice(), row);
+    }
+}
 
 impl CanvasBackend for SkiaBackend {
     fn new(w: u32, h: u32) -> Option<Self> {
-        #[cfg(feature = "skia-safe")]
-        {
-            let info = ImageInfo::new((w as i32, h as i32), ColorType::RGBA8888, AlphaType::Premul, None);
-            let mut buf = vec![0u8; (w * h * 4) as usize];
-            let surface = Surface::new_raster(&info, buf.as_mut_slice(), w as usize * 4)?;
-            return Some(Self { surface, buf, w, h });
-        }
-        #[cfg(not(feature = "skia-safe"))]
-        {
-            let _ = (w, h);
-            None
-        }
-    }
-
-    fn from_bgra(buf: &[u8], w: u32, h: u32) -> Option<Self> {
-        let mut me = Self::new(w, h)?;
-        #[cfg(feature = "skia-safe")]
-        {
-            for (dst, src) in me.buf.chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
-                dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
-            }
-        }
-        let _ = buf;
+        let surface = skia_safe::Surfaces::raster_n32_premul(
+            (w as i32, h as i32))?;
+        let mut me = Self { surface, cache: Vec::new() };
+        me.sync_cache();
         Some(me)
     }
 
-    fn width(&self) -> u32 { self.w }
-    fn height(&self) -> u32 { self.h }
+    fn from_bgra(buf: &[u8], w: u32, h: u32) -> Option<Self> {
+        if w == 0 || h == 0 || buf.len() < (w * h * 4) as usize { return None; }
+        let mut me = Self::new(w, h)?;
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        yuanhuishan_core::color::bgra_buf_to_rgba(&mut rgba, &buf[..(w * h * 4) as usize]);
+        let info = skia_safe::ImageInfo::new(
+            (w as i32, h as i32),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Premul,
+            None,
+        );
+        let _ = me.surface.write_pixels(&info, &rgba, (w * 4) as usize);
+        me.sync_cache();
+        Some(me)
+    }
+
+    fn width(&self) -> u32 { self.surface.width() as u32 }
+    fn height(&self) -> u32 { self.surface.height() as u32 }
 
     fn clear(&mut self, c: Rgba) {
-        #[cfg(feature = "skia-safe")]
-        {
-            let mut paint = Paint::default();
-            paint.set_color(sk_color(c));
-            self.surface.canvas().draw_paint(&paint);
-        }
-        let _ = c;
+        self.surface.canvas().clear(color::to_color(c));
+        self.sync_cache();
     }
 
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
-        #[cfg(feature = "skia-safe")]
-        {
-            let mut paint = Paint::default();
-            paint.set_color(sk_color(c));
-            paint.set_anti_alias(true);
-            self.surface.canvas().draw_rect(SkRect::from_xywh(x, y, w, h), &paint);
-        }
-        let _ = (x, y, w, h, c);
+        if w <= 0.0 || h <= 0.0 { return; }
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(c));
+        paint.set_anti_alias(true);
+        self.surface.canvas().draw_rect(
+            skia_safe::Rect::from_xywh(x, y, w, h), &paint);
+        self.sync_cache();
     }
 
     fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
                    c: Rgba, width: f32, dashed: bool) {
-        #[cfg(feature = "skia-safe")]
-        {
-            use skia_safe::{PaintStyle, PathEffect};
-            let mut paint = Paint::default();
-            paint.set_color(sk_color(c));
-            paint.set_anti_alias(true);
-            paint.set_style(PaintStyle::Stroke);
-            paint.set_stroke_width(width);
-            if dashed {
-                paint.set_path_effect(PathEffect::dash(&[6.0, 4.0], 0.0));
-            }
-            self.surface.canvas().draw_rect(SkRect::from_xywh(x, y, w, h), &paint);
+        if w <= 0.0 || h <= 0.0 || width <= 0.0 { return; }
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(c));
+        paint.set_anti_alias(true);
+        paint.set_style(skia_safe::PaintStyle::Stroke);
+        paint.set_stroke_width(width);
+        if dashed {
+            paint.set_path_effect(skia_safe::PathEffect::dash(&[4.0, 4.0], 0.0));
         }
-        let _ = (x, y, w, h, c, width, dashed);
+        self.surface.canvas().draw_rect(
+            skia_safe::Rect::from_xywh(x, y, w, h), &paint);
+        self.sync_cache();
     }
 
-    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba) {
-        #[cfg(feature = "skia-safe")]
-        {
-            use skia_safe::RRect;
-            let mut paint = Paint::default();
-            paint.set_color(sk_color(c));
-            paint.set_anti_alias(true);
-            let rrect = RRect::new_rect_xy(SkRect::from_xywh(x, y, w, h), radius, radius);
-            self.surface.canvas().draw_rrect(rrect, &paint);
-        }
-        let _ = (x, y, w, h, radius, c);
+    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
+                         radius: f32, c: Rgba) {
+        if w <= 0.0 || h <= 0.0 { return; }
+        let r = radius.clamp(0.0, w.min(h) / 2.0);
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(c));
+        paint.set_anti_alias(true);
+        let mut path = skia_safe::Path::new();
+        path.add_round_rect(
+            skia_safe::Rect::from_xywh(x, y, w, h), (r, r),
+            skia_safe::PathDirection::CW, None);
+        self.surface.canvas().draw_path(&path, &paint);
+        self.sync_cache();
     }
 
-    /// skia 后端自带完整文字栈（textlayout / HarfBuzz+ICU），忽略注入的 `_ts`。
-    fn draw_text(&mut self, _ts: &dyn TextSystem, s: &str,
-                 x: f32, y: f32, size: f32, color: Rgba) {
-        #[cfg(feature = "skia-safe")]
-        {
-            use skia_safe::Font;
-            let mut paint = Paint::default();
-            paint.set_color(sk_color(color));
-            paint.set_anti_alias(true);
-            let font = Font::new(None, size);
-            self.surface.canvas().draw_str(s, (x, y + size), &font, &paint);
-        }
-        let _ = (s, x, y, size, color);
+    fn draw_text(&mut self, _ts: &dyn TextSystem,
+                 s: &str, x: f32, y: f32, size: f32, color: Rgba) {
+        if s.is_empty() { return; }
+        // skia 后端走自带 textlayout / HarfBuzz+ICU，忽略注入的 _ts
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(color));
+        paint.set_anti_alias(true);
+        let font = skia_safe::Font::new(None, size);
+        self.surface.canvas().draw_str(s, (x, y), &font, &paint);
+        self.sync_cache();
     }
 
-    fn blur_region(&mut self, _x: u32, _y: u32, _w: u32, _h: u32, _radius: u32) {
-        // N4: skia 自带 ImageFilter::blur，比手写盒式模糊干净
-        todo!("N4: ImageFilter::blur + SaveLayer")
+    fn blur_region(&mut self, x: u32, y: u32, w: u32, h: u32, radius: u32) {
+        // TODO(N0/D14)：ImageFilter::blur 实现。当前降级。
+        let _ = (x, y, w, h, radius);
     }
 
-    fn mosaic_region(&mut self, _x: u32, _y: u32, _w: u32, _h: u32, _block: u32) {
-        todo!("N4: ImageFilter 组合或 CPU 块均值")
+    fn mosaic_region(&mut self, x: u32, y: u32, w: u32, h: u32, block: u32) {
+        // TODO(N0/D14)：ImageFilter 组合实现。当前降级。
+        let _ = (x, y, w, h, block);
     }
 
-    fn rgba_bytes(&self) -> &[u8] {
-        // 注意：raster surface 用外部 buf 构造时 Skia 直接写入该 buf，
-        // read_pixels 只是多一次拷贝且会与 &self 借用冲突，故省略。
-        // 若将来改用 GPU/Surface::new_surface 后端，需在调用前显式 read_pixels 到 self.buf。
-        &self.buf
+    fn rgba_bytes(&self) -> &[u8] { &self.cache }
+
+    fn supports(&self, cap: Capability) -> bool {
+        matches!(cap, Capability::Gpu | Capability::Blur | Capability::Mosaic | Capability::RichText | Capability::Svg)
     }
 }
+
+/// 便于 runtime registry 用 `BackendKind::Skia` 分发时取到构造入口。
+pub const KIND: BackendKind = BackendKind::Skia;

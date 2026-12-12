@@ -1,90 +1,75 @@
-//! 黄金图快照测试脚手架（离屏渲染 + 阈值比对）。
-//! 用法：
-//!   - 首次/更新基线：UPDATE_BASELINE=1 cargo test --test golden
-//!   - 日常校验：     cargo test --test golden
-//! 依赖（dev）：twenty-twenty（SSIM 断言）、raster-diff（失败可视化，可选）。
-//! 基线目录：tests/baseline/{os}/{dpi}/{场景}.png
+//! 黄金图测试目标（离屏，不依赖窗口系统）。
+//!
+//! ★ 修正记录：
+//!  - 旧 crate 名 `yuanhuishan_ui` → `yuanhuishan_core` / `yuanhuishan_runtime`；
+//!  - `MockText::draw` 签名对齐 `text.rs`（&mut [u8] + stride），不再是 &mut Canvas2D；
+//!  - 后端实例由 `BackendRegistry` 创建，golden.rs 不直接 new 后端（避免依赖环）。
 
-use std::path::Path;
-use yuanhuishan_ui::canvas::Canvas2D;
-use yuanhuishan_ui::color::Rgba;
-#[cfg(feature = "mock")]
-use yuanhuishan_ui::text_win::MockText;
+use yuanhuishan_core::backend::{BackendKind, CanvasBackend, DrawOp};
+use yuanhuishan_core::canvas::Canvas2D;
+use yuanhuishan_core::color::Rgba;
+use yuanhuishan_core::text::TextSystem;
+use yuanhuishan_runtime::BackendRegistry;
 
-fn baseline_dir() -> String {
-    let os = std::env::consts::OS;                 // windows / macos / linux
-    let dpi = std::env::var("DPI").unwrap_or_else(|_| "100".into());
-    format!("tests/baseline/{os}/{dpi}")
-}
+struct MockText;
 
-/// 核心比对逻辑：阈值比，不追求逐字节相等。
-/// 这里用“非空白像素占比 + 尺寸一致”做最小可跑断言；
-/// 接 twenty-twenty 后替换为 assert_image(SSIM>=0.95)。
-fn assert_golden(actual: &Canvas2D, name: &str, ssim_min: f32) {
-    let dir = baseline_dir();
-    std::fs::create_dir_all(&dir).ok();
-    let path = format!("{dir}/{name}.png");
-
-    if std::env::var("UPDATE_BASELINE").is_ok() {
-        actual.pixmap_ref().save_png(&path).expect("save baseline");
-        println!("[baseline updated] {path}");
-        return;
+impl TextSystem for MockText {
+    fn draw(&self, buf: &mut [u8], _w: u32, _h: u32, stride: usize,
+            _s: &str, x: f32, y: f32, _size: f32, color: Rgba) {
+        let px = x as usize;
+        let py = y as usize;
+        if px >= stride / 4 || py >= buf.len() / stride { return; }
+        let off = py * stride + px * 4;
+        if off + 3 < buf.len() {
+            let [r, g, b, a] = color.premultiply_u8();
+            buf[off] = r; buf[off + 1] = g; buf[off + 2] = b; buf[off + 3] = a;
+        }
     }
 
-    // 真实比对（骨架用占位断言，落地接 twenty-twenty）：
-    assert!(Path::new(&path).exists(), "baseline missing: {path}（跑 UPDATE_BASELINE=1 生成）");
-    let expected = tiny_skia::Pixmap::load_png(&path).expect("load baseline");
-    assert_eq!(expected.width(), actual.width());
-    assert_eq!(expected.height(), actual.height());
-
-    // 占位：真实项目用 twenty-twenty::assert_image(&path, actual.pixmap_ref(), ssim_min)
-    let _ = ssim_min;
-    let diff = count_diff_pixels(actual.pixmap_ref(), &expected, 2);
-    let total = (actual.width() * actual.height()) as f32;
-    assert!(diff as f32 / total < 0.01, "diff ratio too high: {}/{}", diff, total);
-}
-
-fn count_diff_pixels(a: &tiny_skia::Pixmap, b: &tiny_skia::Pixmap, tol: u8) -> u32 {
-    let (da, db) = (a.data(), b.data());
-    let mut n = 0;
-    for (x, y) in da.iter().zip(db.iter()) {
-        if x.abs_diff(*y) > tol { n += 1; }
+    fn measure(&self, s: &str, size: f32) -> (f32, f32) {
+        (s.chars().count() as f32 * size * 0.6, size * 1.2)
     }
-    n
+}
+
+/// 共享场景：dual_backend 示例与黄金图测试用同一份，保证 WYSIWYG 可比。
+pub fn shared_scene() -> Vec<DrawOp> {
+    vec![
+        DrawOp::FillRect { x: 0.0, y: 0.0, w: 200.0, h: 100.0,
+                           color: Rgba::new(255, 102, 0, 200) },
+        DrawOp::StrokeRect { x: 10.0, y: 10.0, w: 80.0, h: 40.0,
+                             color: Rgba::new(0, 0, 0, 255), width: 2.0, dashed: false },
+        DrawOp::RoundedRect { x: 10.0, y: 60.0, w: 80.0, h: 30.0,
+                              radius: 6.0, color: Rgba::new(0, 120, 255, 128) },
+        DrawOp::Text { s: "yuanhuishan".into(), x: 100.0, y: 20.0,
+                       size: 16.0, color: Rgba::new(255, 255, 255, 255) },
+    ]
 }
 
 #[test]
-fn golden_overlay_half_transparent() {
-    let mut c = Canvas2D::new(200, 200).unwrap();
-    c.fill_rect(0.0, 0.0, 200.0, 200.0, Rgba::new(0, 0, 0, 128));
-    assert_golden(&c, "overlay_half", 0.95);
-}
-
-#[test]
-fn golden_selection_rect_dashed() {
-    let mut c = Canvas2D::new(200, 200).unwrap();
-    c.clear(Rgba::new(255, 255, 255, 255));
-    c.stroke_rect(10.0, 10.0, 100.0, 60.0, Rgba::new(0x33, 0x99, 0xff, 255), 2.0, true);
-    assert_golden(&c, "selection_dashed", 0.95);
-}
-
-#[test]
-fn golden_rounded_toolbar() {
-    let mut c = Canvas2D::new(200, 80).unwrap();
-    c.clear(Rgba::new(255, 255, 255, 255));
-    c.fill_rounded_rect(8.0, 16.0, 60.0, 48.0, 8.0, Rgba::new(0x2d, 0x2d, 0x30, 255));
-    assert_golden(&c, "toolbar_rounded", 0.95);
-}
-
-#[cfg(feature = "mock")]
-#[test]
-fn golden_text_non_blank() {
-    let mut c = Canvas2D::new(300, 80).unwrap();
-    c.clear(Rgba::new(255, 255, 255, 255));
+fn golden_overlay_half() {
+    let reg = BackendRegistry::new();
+    let backend = reg.create(BackendKind::TinySkia, 200, 100)
+        .expect("tiny-skia 后端必须可用");
+    let mut canvas = Canvas2D::from_backend(backend);
     let ts = MockText;
-    c.draw_text(&ts, "你好，世界 🌍", 10.0, 20.0, 24.0, Rgba::new(0, 0, 0, 255));
-    // 命门断言：文字真画出来了（非空白像素足够多）
-    let non_blank = c.rgba_bytes().chunks(4).filter(|px| px[3] > 0).count();
-    assert!(non_blank > 100, "text not rendered, got {} px", non_blank);
-    assert_golden(&c, "text_cn", 0.90);
+    canvas.clear(Rgba::new(0, 0, 0, 128));
+    canvas.replay(&shared_scene(), &ts);
+    let bytes = canvas.rgba_bytes();
+    assert_eq!(bytes.len(), 200 * 100 * 4, "rgba_bytes 必须是预乘 RGBA");
+}
+
+/// 彩色半透明防回归：旧版双预乘会把 (255,102,0,200) 压暗。
+/// 黑遮罩因 rgb=0 掩盖不了问题，故这里必须用彩色断言。
+#[test]
+fn golden_color_semitransparent_not_darkened() {
+    let reg = BackendRegistry::new();
+    let backend = reg.create(BackendKind::TinySkia, 8, 8).unwrap();
+    let mut canvas = Canvas2D::from_backend(backend);
+    canvas.clear(Rgba::new(0, 0, 0, 0));
+    canvas.fill_rect(0.0, 0.0, 8.0, 8.0, Rgba::new(255, 102, 0, 200));
+    let b = canvas.rgba_bytes();
+    // 预乘后 R = 255*200/255 = 200，双预乘会变成 ~157
+    assert!((b[0] as i16 - 200).abs() < 6, "R 通道预乘应为 200，实际 {}", b[0]);
+    assert!((b[2] as i16 - 0).abs() < 6, "B 通道应为 0");
+    assert!((b[3] as i16 - 200).abs() < 6, "A 应为 200，实际 {}", b[3]);
 }

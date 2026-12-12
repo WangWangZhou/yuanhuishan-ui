@@ -1,7 +1,7 @@
 ---
 name: yuanhuishan-dev
-description: 开发/扩展 yuanhuishan-UI 框架时使用。当用户要新增控件、补双后端
-  （tiny-skia / skia-safe）绘制方法、编写 .yhs 界面文件、新增黄金图场景、
+description: 开发/扩展 yuanhuishan-UI 框架时使用。当用户要新增控件、补多后端
+  （tiny-skia / skia-safe / 第三后端）绘制方法、编写 .yhs 界面文件、新增黄金图场景、
   生成模板项目、跑双后端一致性校验、或按项目纪律重构渲染层时触发。
   不适用于与 yuanhuishan 无关的通用 Rust 问题，也不用于替用户做架构决策。
 ---
@@ -25,12 +25,15 @@ description: 开发/扩展 yuanhuishan-UI 框架时使用。当用户要新增�
 
 ## 铁律（违反即停，不可商量）
 
-- `yuanhuishan-core` 内**禁止**出现 `tiny_skia` / `skia_safe` 字样。
+- `yuanhuishan-core` 内**禁止**出现 `tiny_skia` / `skia_safe` 字样，且**依赖列表为空**；
+  后端工厂/注册表只在 `yuanhuishan-runtime`（放 core 会成依赖环）。
   提交前必须 `scripts/check_boundary.py` 通过。
 - 任何新绘制能力（fill/stroke/blur/mosaic/draw_text…）必须
   **双后端各实现一份**，且 `scripts/dual_golden.py` 双跑阈值通过。
 - **不手写 SIMD**，依赖 tiny-skia 内置（SSE2/AVX2/NEON）。
   只允许构建时 `RUSTFLAGS="-C target-cpu=native"`。
+- 颜色预乘：core 只出 `Rgba::premultiply_u8/f32` 纯数学；给 Paint 的转换**只归一化不预乘**；
+  预乘单测必须含彩色半透明用例（黑色遮罩会掩盖双预乘 bug）。
 - 黄金图**永远用阈值比**（几何 SSIM≥0.98、文字≥0.90、模糊/马赛克≥0.95），
   不追求逐字节相等。
 - `rgba_bytes()` 在两个后端都必须返回**预乘 RGBA、

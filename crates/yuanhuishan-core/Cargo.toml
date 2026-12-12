@@ -3,11 +3,14 @@ name = "yuanhuishan-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "yuanhuishan-UI 纯逻辑核心：CanvasBackend 契约 / Rgba / Widget / Schema / 布局 / HMR"
+description = "yuanhuishan-UI 纯逻辑核心：CanvasBackend 契约 / Rgba / Widget / Schema / 布局 / HMR。零依赖，禁止出现 tiny_skia / skia_safe 字样。"
 
-[features]
-default = ["backend-tiny-skia"]
-backend-tiny-skia = []
-backend-skia = []
-
+# ★ 红线（开发文档 §14.4 / backend-rules.md）：
+# 本 crate 必须保持 [dependencies] 为空。
+# core 不认识任何渲染引擎，也不认识任何后端 crate——
+# 工厂/注册表一律在 yuanhuishan-runtime，避免 Cargo 依赖环。
 [dependencies]
+
+[dev-dependencies]
+# 仅单测用，不进发布产物
+tiny-skia = { workspace = true }

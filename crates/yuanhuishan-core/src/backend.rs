@@ -1,22 +1,36 @@
-//! `CanvasBackend` —— 双后端并存的唯一契约。
+//! `CanvasBackend` —— 多后端并存的唯一契约。
 //!
-//! 设计红线（见开发文档 §14 双后端治理）：
+//! 设计红线（开发文档 §14 双后端治理 / backend-rules.md）：
 //! 1. 本文件以及 `yuanhuishan-core` 内**不得出现** `tiny_skia::` / `skia_safe::` 字样；
 //! 2. trait 边界上只出现自研类型（`Rgba` / `Rect` / `TextSystem`）与 `&[u8]`；
-//! 3. `rgba_bytes()` 两个后端必须返回同一格式：预乘 RGBA、stride = width*4、原点左上。
-//!    只要这条成立，`PlatformWindow::present` / `Widget` / `SchemaCompiler` 一字不用改。
+//! 3. `rgba_bytes()` 所有后端必须返回同一格式：预乘 RGBA、stride = width*4、原点左上。
+//!    只要这条成立，`PlatformWindow::present` / `Widget` / `SchemaCompiler` 一字不用改；
+//! 4. **core 不提供后端工厂**。工厂/注册表位于 `yuanhuishan-runtime`——
+//!    core 反向依赖后端 crate 会形成 Cargo 依赖环（Cargo 只允许 dev-dependencies 成环）。
 //!
-//! 运行期双后端同开（截图窗口 tiny-skia + 控制面板 skia）由工厂按 `BackendKind` 分发，
-//! 两个 impl 互不感知、互不可见。
+//! 多后端形态（见开发文档 §14.9）：
+//! - 编译期多选一：feature 选一个后端进二进制；
+//! - 运行期同开分工：一进程多实例，按窗口/面板各持一个后端；
+//! - 运行期插件化：等 `yuanhuishan-ffi` C ABI 稳定后再议。
 
 use crate::color::Rgba;
 use crate::text::TextSystem;
 
 /// 后端种类。窗口在创建时选定，一个窗口/面板只持一个后端实例。
+///
+/// 新增后端 = 在此加一个变体 + 在 `yuanhuishan-runtime` 的 registry 加一行 cfg 分支。
+/// **不要**为此修改 `CanvasBackend` trait 签名——改一次 trait 意味着所有已有后端都要跟着改，
+/// 这是多后端最贵的动作（见 backend-rules.md 四道闸第 3 条）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BackendKind {
+    /// 后端 A：tiny-skia，CPU，轻量，截图主路径（默认）
     TinySkia,
+    /// 后端 B：skia-safe，CPU/GPU，富文本 / SVG / Lottie，控制面板
     Skia,
+    /// 后端 C 样板：Wasm Canvas API（N2 落地），当前未实现
+    Canvas,
+    /// 后端 D 样板：Direct2D（Windows 原生轻量档，N1 后按需），当前未实现
+    Direct2D,
 }
 
 impl BackendKind {
@@ -24,8 +38,26 @@ impl BackendKind {
         match self {
             Self::TinySkia => "tiny-skia",
             Self::Skia => "skia",
+            Self::Canvas => "canvas",
+            Self::Direct2D => "direct2d",
         }
     }
+
+    /// 该后端是否已在本构建中可用（由 runtime registry 依据 feature 判定）。
+    /// core 不知道 feature，永远返回 false；真实判定在 `yuanhuishan-runtime`。
+    pub const fn is_available(self) -> bool {
+        false
+    }
+}
+
+/// 能力位。后端缺失某能力时走降级路径，禁止 panic、禁止静默画错（四道闸第 4 条）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    Gpu,
+    Blur,
+    Mosaic,
+    RichText,
+    Svg,
 }
 
 /// 绘制指令：跨后端传递的**唯一合法通道**之一（另一条是像素通道 `rgba_bytes`）。
@@ -42,9 +74,10 @@ pub enum DrawOp {
     Mosaic { x: u32, y: u32, w: u32, h: u32, block: u32 },
 }
 
-/// 渲染后端契约。两个 impl 分别位于：
-/// - `yuanhuishan-backend-tiny-skia`（CPU，轻量，截图主路径）
-/// - `yuanhuishan-backend-skia`（CPU/GPU，富文本/SVG/Lottie，控制面板）
+/// 渲染后端契约。impl 位于各自 crate，互不感知、互不可见：
+/// - `yuanhuishan-backend-tiny-skia`（CPU，默认）
+/// - `yuanhuishan-backend-skia`（CPU/GPU，可选）
+/// - 新增后端照 `assets/backend-method.rs` + 四道闸办理
 pub trait CanvasBackend: Send {
     fn new(w: u32, h: u32) -> Option<Self>
     where
@@ -71,8 +104,11 @@ pub trait CanvasBackend: Send {
     fn blur_region(&mut self, x: u32, y: u32, w: u32, h: u32, radius: u32);
     fn mosaic_region(&mut self, x: u32, y: u32, w: u32, h: u32, block: u32);
 
-    /// 上屏用：预乘 RGBA，stride = width*4，原点左上。两后端必须对齐。
+    /// 上屏用：预乘 RGBA，stride = width*4，原点左上。所有后端必须对齐。
     fn rgba_bytes(&self) -> &[u8];
+
+    /// 能力查询。默认全不支持，后端按需覆写；上层据此降级而非 panic。
+    fn supports(&self, _cap: Capability) -> bool { false }
 
     /// 回放一份绘制指令（跨后端 WYSIWYG 的落地点）。默认逐条分派，后端可覆写做批处理。
     fn replay(&mut self, ops: &[DrawOp], ts: &dyn TextSystem)
@@ -89,38 +125,17 @@ pub trait CanvasBackend: Send {
                     self.fill_rounded_rect(*x, *y, *w, *h, *radius, *color),
                 DrawOp::Text { s, x, y, size, color } =>
                     self.draw_text(ts, s, *x, *y, *size, *color),
-                DrawOp::Blur { x, y, w, h, radius } =>
-                    self.blur_region(*x, *y, *w, *h, *radius),
-                DrawOp::Mosaic { x, y, w, h, block } =>
-                    self.mosaic_region(*x, *y, *w, *h, *block),
+                DrawOp::Blur { x, y, w, h, radius } => {
+                    if self.supports(Capability::Blur) {
+                        self.blur_region(*x, *y, *w, *h, *radius);
+                    }
+                }
+                DrawOp::Mosaic { x, y, w, h, block } => {
+                    if self.supports(Capability::Mosaic) {
+                        self.mosaic_region(*x, *y, *w, *h, *block);
+                    }
+                }
             }
         }
     }
 }
-
-/// 后端工厂。两个 feature 同时开启时两个分支都编进来，运行期按 `kind` 各 new 各的实例，
-/// 因此**同一进程内可同时持有 tiny-skia 与 skia 两个后端**（双后端同开）。
-#[cfg(any(feature = "backend-tiny-skia", feature = "backend-skia"))]
-pub fn create_backend(kind: BackendKind, w: u32, h: u32)
-    -> Option<alloc::boxed::Box<dyn CanvasBackend>>
-{
-    match kind {
-        #[cfg(feature = "backend-tiny-skia")]
-        BackendKind::TinySkia => yuanhuishan_backend_tiny_skia::TinySkiaBackend::new(w, h)
-            .map(|b| alloc::boxed::Box::new(b) as alloc::boxed::Box<dyn CanvasBackend>),
-        #[cfg(feature = "backend-skia")]
-        BackendKind::Skia => yuanhuishan_backend_skia::SkiaBackend::new(w, h)
-            .map(|b| alloc::boxed::Box::new(b) as alloc::boxed::Box<dyn CanvasBackend>),
-        #[allow(unreachable_patterns)]
-        _ => None,
-    }
-}
-
-#[cfg(not(any(feature = "backend-tiny-skia", feature = "backend-skia")))]
-pub fn create_backend(_kind: BackendKind, _w: u32, _h: u32)
-    -> Option<alloc::boxed::Box<dyn CanvasBackend>>
-{
-    None
-}
-
-extern crate alloc;

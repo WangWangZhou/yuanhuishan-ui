@@ -51,8 +51,10 @@ pub trait CanvasBackend: Send {
 
 ## 工厂装配（运行期按窗口选后端）
 ```rust
-enum BackendKind { TinySkia, Skia }
-fn create_backend(kind: BackendKind, w: u32, h: u32) -> Option<Box<dyn CanvasBackend>>;
+// 工厂在 yuanhuishan-runtime（放 core 会依赖环），core 只留 trait + BackendKind
+enum BackendKind { TinySkia, Skia, Canvas, Direct2D }
+use yuanhuishan_runtime::BackendRegistry;
+let b = BackendRegistry::new().create(BackendKind::TinySkia, w, h);
 ```
 截图窗口用 TinySkia，控制面板可用 Skia——按窗口边界分工，**不在同窗口混用**。
 

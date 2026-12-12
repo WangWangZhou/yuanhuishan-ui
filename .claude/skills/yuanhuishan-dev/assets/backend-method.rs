@@ -10,7 +10,7 @@
 // use tiny_skia::{Paint, Stroke, CircleMask, ...};
 // fn stroke_circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba, width: f32) {
 //     let mut paint = Paint::default();
-//     paint.set_color_rgba8(c.r, c.g, c.b, c.a); // 预乘语义对齐 Rgba::to_skia_premul
+//     paint.set_color_rgba8(color::to_paint_color(c)); // 只归一化，不预乘（tiny-skia 会再预乘一次）
 //     paint.anti_alias = true;
 //     let stroke = Stroke { width, ..Default::default() };
 //     let path = /* tiny_skia::PathBuilder circle */;

@@ -2,7 +2,8 @@
 resolver = "2"
 exclude = ["examples/dual_backend"]  # 独立 feature 矩阵，单独构建
 members = [
-  "crates/yuanhuishan-core",    # 纯逻辑，零平台依赖，不引 windows-rs / tiny-skia / skia-safe
+  "crates/yuanhuishan-core",    # 纯逻辑，零依赖：不引 windows-rs / tiny-skia / skia-safe / 任何后端
+  "crates/yuanhuishan-runtime", # ★ 后端装配层：BackendRegistry，唯一允许同时依赖所有后端
   "crates/yuanhuishan-backend-tiny-skia", # 后端 A：tiny-skia（默认，截图主路径）
   "crates/yuanhuishan-backend-skia",      # 后端 B：skia-safe（可选，控制面板）
   "crates/yuanhuishan-win32",   # N0 唯一平台实现（DirectWrite + Win32 + GDI）
