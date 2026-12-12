@@ -47,7 +47,7 @@ jobs:
       # 基线缺失时 assert_golden 会自动落盘“首轮基线”，会把回归伪装成通过。
       - name: "Guard: baselines must exist"
         run: |
-          for f in overlay_half selection_solid selection_dash rounded_rect toolbar blur mosaic annotations; do
+          for f in overlay_half selection_solid selection_dash rounded_rect toolbar blur mosaic annotations hmr_state_restored; do
             test -f "tests/baseline/Windows/100/$f.png" || { echo "missing baseline: $f"; exit 1; }
           done
       - name: Run golden tests (tiny-skia)

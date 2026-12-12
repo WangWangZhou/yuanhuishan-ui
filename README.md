@@ -29,7 +29,7 @@ crates/
   yuanhuishan-backend-skia       后端 B：skia-safe（可选，控制面板 / 富文本 / GPU）
   yuanhuishan-win32 / macos / linux / wasm / mobile / embedded / ffi / cli / designer
 examples/
-  dual_backend    ★ 双后端同开 spike（一份 DrawOp，两窗口，一致性比对）
+  dual_backend    ★ 双后端同开示例（同一场景两窗口 + 离屏一致性比对）
   screenshot / favorites
 scripts/
   test_quick.py          一键：单测 + 黄金图 + 边界检查
@@ -55,15 +55,16 @@ tests/fixtures/all_widgets.yhs    全组件白名单示例
 ```bash
 # 仅默认后端
 cargo run -p example-dual-backend
-# 双后端同开
+# 双后端同开（Windows 双窗口；--no-gui 只打印一致性报告）
 cargo run -p example-dual-backend --features backend-tiny-skia,backend-skia
+cargo run -p example-dual-backend --features backend-tiny-skia,backend-skia -- --no-gui
 # 双后端一致性校验
 python scripts/test_dual_backend.py
 ```
 
 ## 快速开始
 
-前置：Windows 11 + Rust 1.86+（本机验证 1.99）；默认只构建 tiny-skia，不需要 skia-safe 工具链。
+前置：Windows 11 + Rust 1.87+（本机验证 1.99）；默认只构建 tiny-skia，不需要 skia-safe 工具链。
 
 ```bash
 cargo build                                  # 默认后端（tiny-skia）
@@ -85,6 +86,7 @@ cargo run -p yuanhuishan-cli -- new todo-demo --template todo
 cd demo && cargo run                                # 直接运行
 cargo run -p yuanhuishan-cli -- check ui/main.yhs   # 白名单 / 版本 / id 唯一性，错误带行号
 cargo run -p yuanhuishan-cli -- add Button --file ui/main.yhs
+cargo run -p yuanhuishan-cli -- check backend       # core 边界 + 编译期后端清单（D47）
 ```
 
 模板内自带 `scripts/test_quick.py`，生成后的项目可独立 `cargo test` / `cargo build`。
@@ -119,10 +121,10 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
 
 ## 当前状态
 
-**W1–W8 已完成并通过本机验证**（Windows 11 + Rust 1.99）：
+**W1–W10 已完成并通过本机验证**（Windows 11 + Rust 1.99）：
 
-- 构建：`cargo build` 通过（默认只构建 tiny-skia，不拉 skia-safe 工具链）；
-- 测试：`cargo test` 全绿——core 66 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 21 项、CLI 21 项；
+- 构建：`cargo build` 通过（默认只构建 tiny-skia；skia-safe 走 `binary-cache` 预编译包，显式 `--features backend-skia` 才拉）；
+- 测试：`cargo test` 全绿——core 71 项（含 1 个文档测试）、runtime 6 项、黄金图 12 项、win32 21 项、CLI 29 项；
 - `scripts/test_quick.py` 全绿，基线：`overlay_half`、`selection_solid`、`selection_dash`、
   `rounded_rect`、`toolbar`、`blur`、`mosaic`、`annotations`、`text_mixed`（DPI 100/125/150）；
 - W1 上屏：`Win32Window::present` 一次 `StretchDIBits`；
@@ -156,7 +158,20 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
   搜文件监听与预览代码位于默认 `dev` feature，`cargo build -p yuanhuishan-cli
   --no-default-features` 的依赖树只剩 core（发布构建不含 watcher）；
   演示：`yuanhuishan dev --dir ui`；
+- W9 HMR 下半：`state_store::StateStore` 按稳定 `id` 保存控件运行态（选区矩形、
+  按钮/工具栏状态，文本预留），`WidgetTree` 在 apply 前快照、重建后回填并清理孤儿状态；
+  `yuanhuishan reload <file>` 校验后写 `<file>.reload` 信号，与保存 `.yhs` 共用
+  dev watcher 通道，供后续 Puck 宿主调用；HMR 黄金图
+  `hmr_state_restored.png` 验证热替换前后逐像素一致；
+- W10 双后端：`backend-skia` 的 `new` / `from_bgra` / 几何 / 文字 / 模糊 / 马赛克全部
+  打通；`example-dual-backend` 一进程同开 tiny-skia 与 skia 两个窗口；`scripts/test_dual_backend.py`
+  六个场景双跑（overlay / selection / toolbar / text_cn / blur / mosaic），本机相似度
+  1.0 / 1.0 / 1.0 / 0.985 / 1.0 / 1.0，全部过阈值；`yuanhuishan check backend`
+  提供 core 边界扫描 + 编译期后端清单；独立 `dual-backend.yml` 跑 feature 矩阵；
+  演示：`cargo run -p example-dual-backend --features backend-tiny-skia,backend-skia`；
 - 几何工具：`Rect` / `Point` / 脏矩形合并 `merge_dirty`（纯逻辑单测）。
 
-待补（按计划文档任务号）：W9 状态保留（D41–D45）、skia 后端验收（D46–D51）、
-VDD 下 125/200% 矩阵、沙盒冒烟提权实跑、彩色 emoji、文字包围盒级性能优化、效果性能调优。
+待补：VDD 下 125/200% 矩阵、沙盒冒烟提权实跑、彩色 emoji、
+文字包围盒级性能优化、效果性能调优；Puck 设计器宿主属 N2 轨道，
+`reload` 信号协议已先行固化；skia GPU 档（gl / vulkan / d3d / metal）
+保留 feature 透传，等真实控制面板需求再验收。

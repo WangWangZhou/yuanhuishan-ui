@@ -18,7 +18,8 @@
 //! - [`text`]：`TextSystem` 文字栅格化契约
 //! - [`widget`]：控件层
 //! - [`ui`]：控件事件分发（命中 → 消费 → 回调，未消费向上冒泡）
-//! - [`schema`] / [`hot_reload`]：`.yhs` 解析与 HMR（W6/W8 补齐）
+//! - [`schema`] / [`hot_reload`] / [`state_store`]：`.yhs` 解析、HMR 与状态回填
+//!   （W6/W8/W9 补齐）
 
 pub mod backend;
 pub mod canvas;
@@ -29,6 +30,7 @@ pub mod geom;
 pub mod hot_reload;
 pub mod platform;
 pub mod schema;
+pub mod state_store;
 pub mod text;
 pub mod ui;
 pub mod widget;
@@ -40,6 +42,7 @@ pub use effect::{blur_region, mosaic_region};
 pub use event::{MouseButton, PointerEvent, SelectionMachine, SelectionUpdate};
 pub use geom::{merge_dirty, Point, Rect};
 pub use platform::{PlatformWindow, PresentError};
+pub use state_store::{StateStore, WidgetState};
 pub use text::TextSystem;
 pub use ui::Ui;
 pub use widget::{

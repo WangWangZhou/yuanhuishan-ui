@@ -3,9 +3,11 @@
 //! 红线：本 crate 可以出现 `skia_safe::`；但 `yuanhuishan-core` 里绝不能出现。
 //! 与 `yuanhuishan-backend-tiny-skia` 互不感知。
 //!
-//! ⚠️ 本文件按 skia-safe 0.158 常见写法落笔，**未经过 cargo build 验证**
-//!    （沙盒无 Rust 工具链）。首次本机构建需核对：Font::new / draw_str /
-//!    PathEffect::dash / Surface::read_pixels 的签名。
+//! 已验证：skia-safe 0.158 + `binary-cache`（pdf + textlayout）预编译包，
+//! Windows x86_64 本机通过双后端几何/文字/效果一致性测试。
+//!
+//! 注意：`Surface` 不是 `Send`，但 `CanvasBackend` 只要求跨线程移动且所有绘制
+//! 都是 `&mut self`，故这里以独占所有权为前提 `unsafe impl Send`。
 
 // 实现 core 的稳定契约，参数形状必须与 trait 一致。
 #![allow(clippy::too_many_arguments)]
@@ -21,21 +23,39 @@ pub mod color {
     /// Rgba -> skia `Color`，**只归一化、不预乘**（与 tiny-skia 后端同一约定）。
     #[inline]
     pub fn to_color(c: Rgba) -> skia_safe::Color {
-        let [r, g, b, a] = c.normalized();
-        skia_safe::Color::from_rgba(r, g, b, a)
+        // Skia 的 Paint 会自行预乘，这里只归一化，杜绝双预乘。
+        skia_safe::Color::from_argb(c.a, c.r, c.g, c.b)
     }
 }
 
 pub struct SkiaBackend {
     surface: skia_safe::Surface,
+    /// 默认字体；避免每次 draw_text 重新查询 FontMgr。
+    typeface: skia_safe::Typeface,
     /// 预乘 RGBA 缓存，`rgba_bytes()` 返回它。每次绘制后需 `sync_cache`。
     cache: Vec<u8>,
 }
 
+// SAFETY: `CanvasBackend` 只要求可跨线程“移动”（所有绘制方法都是 `&mut self`，
+// 不存在并发共享）。skia raster `Surface` 本身不是线程安全的，因此这里只承诺
+// 独占所有权下的移动安全，不承诺 `Sync`。
+unsafe impl Send for SkiaBackend {}
+
 impl SkiaBackend {
+    fn default_typeface() -> Option<skia_safe::Typeface> {
+        let mgr = skia_safe::FontMgr::new();
+        // 优先中文字体，保证 `.yhs` 里的中文能出字；找不到再退回系统默认。
+        for family in ["Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC"] {
+            if let Some(face) = mgr.match_family_style(family, skia_safe::FontStyle::normal()) {
+                return Some(face);
+            }
+        }
+        mgr.legacy_make_typeface(None, skia_safe::FontStyle::normal())
+    }
+
     fn sync_cache(&mut self) {
         let info = skia_safe::ImageInfo::new(
-            (self.surface.width() as i32, self.surface.height() as i32),
+            (self.surface.width(), self.surface.height()),
             skia_safe::ColorType::RGBA8888,
             skia_safe::AlphaType::Premul,
             None,
@@ -51,7 +71,7 @@ impl SkiaBackend {
     /// 把 `cache`（预乘 RGBA）写回 Surface。局部效果在 `cache` 上计算后调用。
     fn write_cache(&mut self) {
         let info = skia_safe::ImageInfo::new(
-            (self.surface.width() as i32, self.surface.height() as i32),
+            (self.surface.width(), self.surface.height()),
             skia_safe::ColorType::RGBA8888,
             skia_safe::AlphaType::Premul,
             None,
@@ -66,9 +86,11 @@ impl SkiaBackend {
 
 impl CanvasBackend for SkiaBackend {
     fn new(w: u32, h: u32) -> Option<Self> {
-        let surface = skia_safe::Surfaces::raster_n32_premul((w as i32, h as i32))?;
+        let surface = skia_safe::surfaces::raster_n32_premul((w as i32, h as i32))?;
+        let typeface = Self::default_typeface()?;
         let mut me = Self {
             surface,
+            typeface,
             cache: Vec::new(),
         };
         me.sync_cache();
@@ -174,14 +196,9 @@ impl CanvasBackend for SkiaBackend {
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(c));
         paint.set_anti_alias(true);
-        let mut path = skia_safe::Path::new();
-        path.add_round_rect(
-            skia_safe::Rect::from_xywh(x, y, w, h),
-            (r, r),
-            skia_safe::PathDirection::CW,
-            None,
-        );
-        self.surface.canvas().draw_path(&path, &paint);
+        self.surface
+            .canvas()
+            .draw_round_rect(skia_safe::Rect::from_xywh(x, y, w, h), r, r, &paint);
         self.sync_cache();
     }
 
@@ -193,8 +210,12 @@ impl CanvasBackend for SkiaBackend {
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(color));
         paint.set_anti_alias(true);
-        let font = skia_safe::Font::new(None, size);
-        self.surface.canvas().draw_str(s, (x, y), &font, &paint);
+        let font = skia_safe::Font::new(self.typeface.clone(), size);
+        // 与 tiny-skia/DirectWrite 的契约对齐：y 是文字左上角，Skia 的 y 是基线。
+        let (_, metrics) = font.metrics();
+        self.surface
+            .canvas()
+            .draw_str(s, (x, y - metrics.ascent), &font, &paint);
         self.sync_cache();
     }
 

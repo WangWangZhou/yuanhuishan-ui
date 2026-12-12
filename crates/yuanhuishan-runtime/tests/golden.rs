@@ -21,8 +21,14 @@ use std::path::{Path, PathBuf};
 use yuanhuishan_core::backend::{BackendKind, DrawOp};
 use yuanhuishan_core::canvas::Canvas2D;
 use yuanhuishan_core::color::Rgba;
+use yuanhuishan_core::geom::Rect;
+use yuanhuishan_core::hot_reload::{diff_schema, Patch, StateStore, WidgetTree};
+use yuanhuishan_core::schema::parse_yhs;
 use yuanhuishan_core::text::{NoopText, TextSystem};
-use yuanhuishan_core::widget::{ArrowMark, CircleMark, RectMark, SelectionRect, Toolbar, Widget};
+use yuanhuishan_core::widget::{
+    ArrowMark, ButtonState, CircleMark, RectMark, SelectionRect, Toolbar, Widget,
+};
+use yuanhuishan_core::WidgetState;
 use yuanhuishan_runtime::BackendRegistry;
 
 /// 几何图元阈值（测试文档：几何 SSIM ≥ 0.98）。
@@ -445,4 +451,208 @@ fn golden_annotations() {
     assert!(pixel_at(rgba, AN_W, 145, 140)[3] > 0, "箭头主干必须可见");
 
     assert_golden("annotations", rgba, AN_W, AN_H);
+}
+
+// ---------------------------------------------------------------------------
+// W9 / M8：热替换状态回填与像素一致（D42/D44）
+// ---------------------------------------------------------------------------
+
+const HMR_W: u32 = 320;
+const HMR_H: u32 = 200;
+
+const HMR_OLD: &str = r##"{"version":1,"content":[
+    {"type":"Overlay","id":"bg","props":{"background":"#141414ff"}},
+    {"type":"SelectionRect","id":"sel","props":{"x":30,"y":20,"w":100,"h":60,"borderColor":"#3399ffff"}},
+    {"type":"Button","id":"btn","props":{"label":"保存","x":30,"y":120,"width":100,"height":32}},
+    {"type":"TextMark","id":"title","props":{"content":"HMR","x":180,"y":40,"color":"#ffffffff","debug":"v1"}}
+]}"##;
+
+/// 改动三处：选区 schema 默认值、按钮文案、一个不影响绘制的额外属性。
+/// 三处都会触发 `Update`，用于证明重建后状态回填、像素不变。
+const HMR_NEW: &str = r##"{"version":1,"content":[
+    {"type":"Overlay","id":"bg","props":{"background":"#141414ff"}},
+    {"type":"SelectionRect","id":"sel","props":{"x":0,"y":0,"w":1,"h":1,"borderColor":"#3399ffff"}},
+    {"type":"Button","id":"btn","props":{"label":"保存2","x":30,"y":120,"width":100,"height":32}},
+    {"type":"TextMark","id":"title","props":{"content":"HMR","x":180,"y":40,"color":"#ffffffff","debug":"v2"}}
+]}"##;
+
+#[test]
+fn golden_hmr_state_restored_and_pixels_stable() {
+    let old = parse_yhs(HMR_OLD).expect("old schema");
+    let new = parse_yhs(HMR_NEW).expect("new schema");
+    let mut tree = WidgetTree::from_schema(&old).expect("tree");
+
+    // 运行态：用户拖出的选区 + 按下中的按钮。
+    let selection = Rect::new(150.0, 80.0, 120.0, 80.0);
+    assert!(tree.set_widget_state("sel", &WidgetState::Selection(selection)));
+    assert!(tree.set_widget_state("btn", &WidgetState::Button(ButtonState::Pressed)));
+
+    let mut before = canvas_of(HMR_W, HMR_H);
+    before.clear(Rgba::TRANSPARENT);
+    tree.paint(&mut before, &mock_text());
+    let before_px = before.rgba_bytes().to_vec();
+
+    let mut store = StateStore::new();
+    tree.capture_state(&mut store);
+    let patches = diff_schema(&old, &new);
+    for path in ["content/sel", "content/btn", "content/title"] {
+        assert!(
+            patches
+                .iter()
+                .any(|p| matches!(p, Patch::Update { path: p, .. } if p == path)),
+            "{path} 应触发 Update"
+        );
+    }
+    tree.apply(&patches).expect("apply");
+    tree.restore_state(&store);
+
+    assert_eq!(
+        tree.widget_state("sel"),
+        Some(WidgetState::Selection(selection)),
+        "选区坐标必须回填"
+    );
+    assert_eq!(
+        tree.widget_state("btn"),
+        Some(WidgetState::Button(ButtonState::Pressed)),
+        "按钮状态必须回填"
+    );
+
+    let mut after = canvas_of(HMR_W, HMR_H);
+    after.clear(Rgba::TRANSPARENT);
+    tree.paint(&mut after, &mock_text());
+    let after_px = after.rgba_bytes();
+
+    let sim = similarity(&before_px, after_px, 0);
+    assert_eq!(sim, 1.0, "热替换前后应逐像素一致，实际相似度 {sim}");
+    assert_golden_with("hmr_state_restored", after_px, HMR_W, HMR_H, 0.98);
+}
+
+// ---------------------------------------------------------------------------
+// W10 / M9：双后端一致性（D48–D50）
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "backend-skia")]
+mod dual_backend {
+    use super::*;
+    use yuanhuishan_core::backend::CanvasBackend;
+
+    const W: u32 = 320;
+    const H: u32 = 200;
+
+    fn pair() -> (Box<dyn CanvasBackend>, Box<dyn CanvasBackend>) {
+        let reg = BackendRegistry::new();
+        let tiny = reg
+            .create(BackendKind::TinySkia, W, H)
+            .expect("tiny-skia 必须可用");
+        let skia = reg
+            .create(BackendKind::Skia, W, H)
+            .expect("skia 后端必须可用（feature backend-skia）");
+        (tiny, skia)
+    }
+
+    fn geometry_scene(backend: &mut dyn CanvasBackend) {
+        backend.clear(Rgba::new(0x14, 0x14, 0x14, 255));
+        backend.fill_rect(10.0, 10.0, 100.0, 60.0, Rgba::new(0xff, 0x66, 0x00, 200));
+        backend.fill_rounded_rect(
+            140.0,
+            10.0,
+            140.0,
+            60.0,
+            12.0,
+            Rgba::new(0x33, 0x99, 0xff, 255),
+        );
+        backend.stroke_rect(
+            10.0,
+            90.0,
+            120.0,
+            80.0,
+            Rgba::new(0xff, 0xff, 0xff, 255),
+            2.0,
+            false,
+        );
+        backend.stroke_rect(
+            150.0,
+            90.0,
+            120.0,
+            80.0,
+            Rgba::new(0xff, 0xcc, 0x33, 255),
+            3.0,
+            true,
+        );
+        backend.stroke_line(
+            20.0,
+            180.0,
+            300.0,
+            150.0,
+            Rgba::new(0xff, 0x3b, 0x30, 255),
+            3.0,
+        );
+        backend.stroke_circle(250.0, 160.0, 24.0, Rgba::new(0x33, 0xff, 0x99, 255), 3.0);
+    }
+
+    fn checker_scene(backend: &mut dyn CanvasBackend) {
+        backend.clear(Rgba::new(0x18, 0x18, 0x18, 255));
+        let cell = 16u32;
+        for by in (0..H).step_by(cell as usize) {
+            for bx in (0..W).step_by(cell as usize) {
+                let on = ((bx / cell) + (by / cell)).is_multiple_of(2);
+                let color = if on {
+                    Rgba::new(0xff, 0x8a, 0x3d, 255)
+                } else {
+                    Rgba::new(0x2d, 0x6c, 0xdf, 255)
+                };
+                backend.fill_rect(bx as f32, by as f32, cell as f32, cell as f32, color);
+            }
+        }
+    }
+
+    #[test]
+    fn dual_geometry_matches() {
+        let (mut tiny, mut skia) = pair();
+        geometry_scene(tiny.as_mut());
+        geometry_scene(skia.as_mut());
+        let sim = similarity(tiny.rgba_bytes(), skia.rgba_bytes(), CHANNEL_TOLERANCE);
+        assert!(sim >= 0.98, "几何双后端相似度 {sim:.4} < 0.98");
+    }
+
+    #[test]
+    fn dual_from_bgra_matches() {
+        let reg = BackendRegistry::new();
+        // 1x2 BGRA：半透明橙 + 半透明蓝，覆盖换序与预乘两条路径。
+        let bgra = [
+            0x00, 0x66, 0xff, 0x80, // B,G,R,A
+            0xff, 0x00, 0x00, 0x40,
+        ];
+        let tiny = reg
+            .create_from_bgra(BackendKind::TinySkia, &bgra, 1, 2)
+            .expect("tiny-skia from_bgra");
+        let skia = reg
+            .create_from_bgra(BackendKind::Skia, &bgra, 1, 2)
+            .expect("skia from_bgra");
+        assert_eq!(
+            tiny.rgba_bytes(),
+            skia.rgba_bytes(),
+            "from_bgra 像素必须一致"
+        );
+        assert_eq!(tiny.rgba_bytes()[..4], [128, 51, 0, 128]);
+    }
+
+    #[test]
+    fn dual_blur_and_mosaic_match() {
+        let (mut tiny, mut skia) = pair();
+        checker_scene(tiny.as_mut());
+        checker_scene(skia.as_mut());
+        tiny.blur_region(20, 20, 120, 80, 4);
+        skia.blur_region(20, 20, 120, 80, 4);
+        let blur_sim = similarity(tiny.rgba_bytes(), skia.rgba_bytes(), CHANNEL_TOLERANCE);
+        assert!(blur_sim >= 0.95, "模糊双后端相似度 {blur_sim:.4} < 0.95");
+
+        tiny.mosaic_region(170, 90, 120, 80, 8);
+        skia.mosaic_region(170, 90, 120, 80, 8);
+        let mosaic_sim = similarity(tiny.rgba_bytes(), skia.rgba_bytes(), CHANNEL_TOLERANCE);
+        assert!(
+            mosaic_sim >= 0.95,
+            "马赛克双后端相似度 {mosaic_sim:.4} < 0.95"
+        );
+    }
 }

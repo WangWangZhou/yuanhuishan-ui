@@ -70,6 +70,11 @@ def main() -> int:
     ap.add_argument("--skip-build", action="store_true")
     args = ap.parse_args()
 
+    # D47 闸门 1：core 边界先绿，再谈双跑。
+    rc = check_core_boundary(ROOT)
+    if rc:
+        return rc
+
     if not args.skip_build:
         build()
     render("tiny-skia")
@@ -104,10 +109,6 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
-
 def check_core_boundary(root: "Path") -> int:
     """开发文档 §14.4 闸门 1：core 内出现引擎类型即失败（yuanhuishan check backend 的脚本版）。"""
     from pathlib import Path as _P
@@ -115,11 +116,18 @@ def check_core_boundary(root: "Path") -> int:
     hits = []
     for f in (root / "crates" / "yuanhuishan-core" / "src").rglob("*.rs"):
         for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
-            if "tiny_skia" in line or "skia_safe" in line:
-                hits.append(f"{f.relative_to(root)}:{i}: {line.strip()}")
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+            if "tiny_skia" in stripped or "skia_safe" in stripped:
+                hits.append(f"{f.relative_to(root)}:{i}: {stripped}")
     if hits:
         print("[boundary] FAIL: crates/core 内出现引擎类型：")
         print("\n".join(hits))
         return 1
     print("[boundary] OK: crates/core 零引擎类型")
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

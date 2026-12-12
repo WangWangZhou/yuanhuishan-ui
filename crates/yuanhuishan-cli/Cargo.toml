@@ -3,7 +3,7 @@ name = "yuanhuishan-cli"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "yuanhuishan 命令行：new / check / add（W7），dev / reload（W8）"
+description = "yuanhuishan 命令行：new / check / add（W7），dev / reload 热替换（W8/W9）"
 
 # 命令行可执行文件名固定为 `yuanhuishan`（包名带 -cli 后缀，避免与未来库 crate 冲突）。
 [[bin]]

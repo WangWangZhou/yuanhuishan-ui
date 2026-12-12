@@ -3,6 +3,8 @@
 
 use crate::canvas::Canvas2D;
 use crate::color::Rgba;
+use crate::geom::Rect;
+use crate::state_store::WidgetState;
 use crate::text::TextSystem;
 
 /// 稳定控件 ID：事件回调、HMR 状态回填都按它索引（开发文档 §10.3）。
@@ -11,6 +13,14 @@ pub type WidgetId = String;
 pub trait Widget {
     fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem);
     fn hit_test(&self, x: f32, y: f32) -> bool;
+
+    /// 运行态快照（HMR 用）。无状态控件返回 `None`，默认实现即无状态。
+    fn state_snapshot(&self) -> Option<WidgetState> {
+        None
+    }
+
+    /// 用热替换前的状态回填。类型不匹配时忽略，保证新旧控件可安全过渡。
+    fn restore_state(&mut self, _state: &WidgetState) {}
 }
 
 /// 全屏半透明遮罩。
@@ -49,6 +59,21 @@ impl Widget for SelectionRect {
     }
     fn hit_test(&self, x: f32, y: f32) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+
+    fn state_snapshot(&self) -> Option<WidgetState> {
+        Some(WidgetState::Selection(Rect::new(
+            self.x, self.y, self.w, self.h,
+        )))
+    }
+
+    fn restore_state(&mut self, state: &WidgetState) {
+        if let WidgetState::Selection(rect) = state {
+            self.x = rect.x;
+            self.y = rect.y;
+            self.w = rect.w;
+            self.h = rect.h;
+        }
     }
 }
 
@@ -119,6 +144,16 @@ impl Widget for Button {
     }
     fn hit_test(&self, x: f32, y: f32) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+
+    fn state_snapshot(&self) -> Option<WidgetState> {
+        Some(WidgetState::Button(self.state))
+    }
+
+    fn restore_state(&mut self, state: &WidgetState) {
+        if let WidgetState::Button(button_state) = state {
+            self.state = *button_state;
+        }
     }
 }
 
@@ -219,6 +254,26 @@ impl Widget for Toolbar {
     fn hit_test(&self, x: f32, y: f32) -> bool {
         (x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h)
             || self.hit_button(x, y).is_some()
+    }
+
+    fn state_snapshot(&self) -> Option<WidgetState> {
+        Some(WidgetState::Toolbar(
+            self.items
+                .iter()
+                .map(|item| (item.id.clone(), item.button.state))
+                .collect(),
+        ))
+    }
+
+    fn restore_state(&mut self, state: &WidgetState) {
+        let WidgetState::Toolbar(saved) = state else {
+            return;
+        };
+        for item in &mut self.items {
+            if let Some((_, button_state)) = saved.iter().find(|(id, _)| id == &item.id) {
+                item.button.state = *button_state;
+            }
+        }
     }
 }
 

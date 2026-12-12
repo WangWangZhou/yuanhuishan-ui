@@ -13,6 +13,8 @@ use crate::schema::{Node, PropValue, Props, SchemaCompiler, SchemaError, UISchem
 use crate::text::TextSystem;
 use crate::widget::Widget;
 
+pub use crate::state_store::{StateStore, WidgetState};
+
 /// 一个 HMR 补丁。路径约定：
 /// - 根属性：`$root`
 /// - 控件节点：`content/<key>`，key = 稳定 id，缺 id 时用 `@<index>`
@@ -206,6 +208,46 @@ impl WidgetTree {
         }
     }
 
+    /// 把当前运行态按稳定 key 存入 store（只保存有状态控件）。
+    pub fn capture_state(&self, store: &mut StateStore) {
+        for entry in &self.entries {
+            if let Some(state) = entry.widget.state_snapshot() {
+                store.save(entry.key.clone(), state);
+            }
+        }
+    }
+
+    /// 按 key 从 store 回填运行态；类型不匹配由控件自行忽略。
+    pub fn restore_state(&mut self, store: &StateStore) {
+        for entry in &mut self.entries {
+            if let Some(state) = store.load(&entry.key) {
+                entry.widget.restore_state(state);
+            }
+        }
+    }
+
+    /// 清理已被删除节点的孤儿状态。
+    pub fn prune_state(&self, store: &mut StateStore) {
+        store.retain_ids(self.keys());
+    }
+
+    /// 读取单个控件的当前运行态（测试与宿主读写用）。
+    pub fn widget_state(&self, key: &str) -> Option<WidgetState> {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .and_then(|entry| entry.widget.state_snapshot())
+    }
+
+    /// 直接设置单个控件的运行态；key 不存在返回 `false`。
+    pub fn set_widget_state(&mut self, key: &str, state: &WidgetState) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) else {
+            return false;
+        };
+        entry.widget.restore_state(state);
+        true
+    }
+
     /// 应用一批补丁。`Update` 只重建目标节点，其余节点保持不变。
     pub fn apply(&mut self, patches: &[Patch]) -> Result<(), SchemaError> {
         for patch in patches {
@@ -293,34 +335,103 @@ pub fn apply_patch(tree: &mut WidgetTree, patch: &Patch) -> Result<(), SchemaErr
     tree.apply_one(patch)
 }
 
-/// 状态按稳定 id 存储；热替换后按 id 回填。无 id 的节点状态不保留（符合预期）
-#[derive(Default)]
-pub struct StateStore {
-    map: HashMap<String, String>,
-}
-impl StateStore {
-    pub fn save(&mut self, id: &str, value: &str) {
-        self.map.insert(id.into(), value.into());
-    }
-    pub fn load(&self, id: &str) -> Option<&str> {
-        self.map.get(id).map(|s| s.as_str())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::Rect;
     use crate::schema::parse_yhs;
+    use crate::widget::ButtonState;
 
     fn schema(src: &str) -> UISchema {
         parse_yhs(src).expect("测试 schema 必须合法")
     }
 
+    const STATE_OLD: &str = r##"{"version":1,"content":[
+        {"type":"Button","id":"a","props":{"label":"A"}},
+        {"type":"SelectionRect","id":"sel","props":{"x":10,"y":10,"w":20,"h":20,"borderColor":"#3399ffff"}},
+        {"type":"Toolbar","id":"tb","props":{"items":["rect","arrow"],"width":220,"height":44}}
+    ]}"##;
+
+    #[test]
+    fn capture_and_restore_state_by_id() {
+        let old = schema(STATE_OLD);
+        let mut tree = WidgetTree::from_schema(&old).expect("tree");
+
+        let selection = Rect::new(40.0, 30.0, 200.0, 120.0);
+        assert!(tree.set_widget_state("sel", &WidgetState::Selection(selection)));
+        assert!(tree.set_widget_state("a", &WidgetState::Button(ButtonState::Pressed)));
+        assert!(tree.set_widget_state(
+            "tb",
+            &WidgetState::Toolbar(vec![
+                ("rect".into(), ButtonState::Hovered),
+                ("arrow".into(), ButtonState::Normal),
+            ])
+        ));
+
+        let mut store = StateStore::new();
+        tree.capture_state(&mut store);
+        assert_eq!(store.len(), 3, "三个有状态控件都应入 store");
+
+        // schema 全改一遍，强制三个节点都重建。
+        let new = schema(
+            r##"{"version":1,"content":[
+                {"type":"Button","id":"a","props":{"label":"A2"}},
+                {"type":"SelectionRect","id":"sel","props":{"x":0,"y":0,"w":1,"h":1,"borderColor":"#ff0000ff"}},
+                {"type":"Toolbar","id":"tb","props":{"items":["rect","arrow"],"width":240,"height":48}}
+            ]}"##,
+        );
+        tree.apply(&diff_schema(&old, &new)).expect("apply");
+        tree.restore_state(&store);
+
+        assert_eq!(
+            tree.widget_state("sel"),
+            Some(WidgetState::Selection(selection)),
+            "选区坐标必须热替换后保留"
+        );
+        assert_eq!(
+            tree.widget_state("a"),
+            Some(WidgetState::Button(ButtonState::Pressed)),
+            "按钮按下态必须保留"
+        );
+        assert_eq!(
+            tree.widget_state("tb"),
+            Some(WidgetState::Toolbar(vec![
+                ("rect".into(), ButtonState::Hovered),
+                ("arrow".into(), ButtonState::Normal),
+            ])),
+            "工具栏内按钮状态必须按 item id 保留"
+        );
+    }
+
+    #[test]
+    fn prune_state_drops_removed_nodes() {
+        let old = schema(STATE_OLD);
+        let mut tree = WidgetTree::from_schema(&old).expect("tree");
+        let mut store = StateStore::new();
+        tree.capture_state(&mut store);
+        assert!(store.contains("a"));
+
+        let new = schema(
+            r##"{"version":1,"content":[
+                {"type":"SelectionRect","id":"sel","props":{"x":10,"y":10,"w":20,"h":20}},
+                {"type":"Toolbar","id":"tb","props":{"items":["rect","arrow"]}}
+            ]}"##,
+        );
+        tree.apply(&diff_schema(&old, &new)).expect("apply");
+        tree.prune_state(&mut store);
+        assert!(!store.contains("a"), "删除节点的状态应清理");
+        assert!(store.contains("sel"));
+        assert!(store.contains("tb"));
+    }
+
     #[test]
     fn state_store_roundtrip_by_id() {
         let mut store = StateStore::default();
-        store.save("mybutton", "pressed");
-        assert_eq!(store.load("mybutton"), Some("pressed"));
+        store.save("mybutton", WidgetState::Text("pressed".into()));
+        assert_eq!(
+            store.load("mybutton"),
+            Some(&WidgetState::Text("pressed".into()))
+        );
         assert_eq!(store.load("missing"), None);
     }
 

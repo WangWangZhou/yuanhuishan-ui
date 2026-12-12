@@ -113,6 +113,55 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// D47：`yuanhuishan check backend` —— core 内禁止出现引擎类型。
+///
+/// 与 `scripts/check_boundary.py` 同一规则：跳过 `//` 文档注释行，
+/// 其余行出现 `tiny_skia` / `skia_safe` 即失败。成功返回扫描的文件数。
+pub fn check_core_boundary(root: &Path) -> Result<usize, String> {
+    let src = root.join("crates").join("yuanhuishan-core").join("src");
+    if !src.is_dir() {
+        return Err(format!("未找到 core 源码目录：{}", src.display()));
+    }
+
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files).map_err(|e| format!("遍历 {} 失败：{e}", src.display()))?;
+
+    let mut hits = Vec::new();
+    for file in &files {
+        let text =
+            fs::read_to_string(file).map_err(|e| format!("读取 {} 失败：{e}", file.display()))?;
+        for (i, line) in text.lines().enumerate() {
+            let stripped = line.trim();
+            if stripped.starts_with("//") {
+                continue;
+            }
+            if stripped.contains("tiny_skia") || stripped.contains("skia_safe") {
+                let rel = file.strip_prefix(root).unwrap_or(file);
+                hits.push(format!("{}:{}: {stripped}", rel.display(), i + 1));
+            }
+        }
+    }
+
+    if hits.is_empty() {
+        Ok(files.len())
+    } else {
+        Err(format!("crates/core 内出现引擎类型：\n{}", hits.join("\n")))
+    }
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +246,32 @@ mod tests {
         );
         let err = check_file(&path).unwrap_err();
         assert!(err.contains(":2:1: error:"), "应指向 version 行：{err}");
+    }
+
+    #[test]
+    fn core_boundary_is_clean() {
+        let root = crate::new::repo_root();
+        let files = check_core_boundary(&root).expect("core 不应出现引擎类型");
+        assert!(files >= 5, "至少应扫描到 core 的多个源文件，实际 {files}");
+    }
+
+    #[test]
+    fn core_boundary_detects_engine_type() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("yhs-boundary-{}-{nanos}", std::process::id()));
+        let src = root.join("crates/yuanhuishan-core/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("bad.rs"), "use tiny_skia::Pixmap;\n").unwrap();
+
+        let err = check_core_boundary(&root).unwrap_err();
+        assert!(err.contains("tiny_skia"), "{err}");
+
+        // 文档注释里提到引擎名是允许的。
+        fs::write(src.join("bad.rs"), "// core 里不能出现 tiny_skia\n").unwrap();
+        assert!(check_core_boundary(&root).is_ok());
     }
 }

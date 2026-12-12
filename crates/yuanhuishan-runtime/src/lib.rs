@@ -159,6 +159,17 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "backend-skia")]
+    #[test]
+    fn registry_includes_skia_when_feature_enabled() {
+        let reg = BackendRegistry::new();
+        assert!(
+            reg.is_available(BackendKind::Skia),
+            "启用 backend-skia 后注册表必须含 Skia"
+        );
+        assert!(reg.create(BackendKind::Skia, 4, 4).is_some());
+    }
+
     #[test]
     fn create_returns_instance_for_available_backend() {
         let reg = BackendRegistry::new();

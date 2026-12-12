@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 ///
 /// Windows 的 `canonicalize` 会返回 `\\?\D:\...` verbatim 前缀，直接塞进 Cargo.toml
 /// 会变成非法 path url，这里把前缀剥掉。
-fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     let raw = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()

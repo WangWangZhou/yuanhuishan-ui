@@ -4,15 +4,17 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "多后端同开 spike：tiny-skia 截图窗口 + skia-safe 控制面板窗口，共享 DrawOp 序列"
+description = "多后端同开示例：tiny-skia 截图窗口 + skia-safe 控制面板窗口，共享 DrawOp 序列"
 
 [dependencies]
 yuanhuishan-core = { path = "../../crates/yuanhuishan-core" }
 yuanhuishan-runtime = { path = "../../crates/yuanhuishan-runtime", default-features = false }
 yuanhuishan-backend-tiny-skia = { path = "../../crates/yuanhuishan-backend-tiny-skia", optional = true }
 yuanhuishan-backend-skia = { path = "../../crates/yuanhuishan-backend-skia", optional = true }
+tiny-skia = { workspace = true }
 
-# 平台层（占位：真实项目用 yuanhuishan-win32 / winit）
+[target.'cfg(windows)'.dependencies]
+yuanhuishan-win32 = { path = "../../crates/yuanhuishan-win32" }
 
 [features]
 default = ["backend-tiny-skia"]

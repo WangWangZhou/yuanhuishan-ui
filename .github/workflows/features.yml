@@ -1,8 +1,8 @@
 # yuanhuishan UI —— 多后端 feature 组合矩阵
 # 对应文档：开发文档 §14.3 feature 编排 / 多后端文档 §1
 #
-# 当前阶段（N0，D46–D51 之前）只覆盖 runtime + tiny-skia：
-# backend-skia 需要 LLVM/Python/Ninja，日常构建刻意排除，feature 组合在 D46 再启用。
+# 当前只覆盖 runtime + tiny-skia 的 feature 组合；skia-safe 的编译矩阵与双跑
+# 在独立的 dual-backend.yml（M9/D51），避免每次 PR 都下载 18MB 预编译包。
 name: Features
 
 on:

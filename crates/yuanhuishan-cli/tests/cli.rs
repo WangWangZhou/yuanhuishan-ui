@@ -143,3 +143,38 @@ fn add_unknown_component_fails() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("未知组件"));
 }
+
+#[test]
+fn check_backend_scans_core_boundary() {
+    let dir = temp_dir("check-backend");
+    let out = yhs(&["check", "backend"], &dir);
+    assert!(out.status.success(), "{:?}", out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("core 边界 OK"), "{stdout}");
+    assert!(stdout.contains("后端"), "{stdout}");
+}
+
+#[test]
+fn reload_validates_then_writes_signal() {
+    let dir = temp_dir("reload");
+    let ui = dir.join("main.yhs");
+    fs::write(&ui, "{\"version\":1,\"content\":[]}").unwrap();
+
+    let out = yhs(&["reload", ui.to_str().unwrap()], &dir);
+    assert!(out.status.success(), "{:?}", out);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("热替换信号"),
+        "{out:?}"
+    );
+    assert!(
+        ui.with_file_name("main.yhs.reload").is_file(),
+        "应写信号文件"
+    );
+
+    // 语法错误时只报错，不打扰运行中的 dev。
+    let bad = dir.join("bad.yhs");
+    fs::write(&bad, "{ not json").unwrap();
+    let out = yhs(&["reload", bad.to_str().unwrap()], &dir);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!bad.with_file_name("bad.yhs.reload").exists());
+}
