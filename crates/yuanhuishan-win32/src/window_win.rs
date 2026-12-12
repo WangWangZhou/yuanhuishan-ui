@@ -1,4 +1,4 @@
-//! Win32 窗口、鼠标事件与上屏：`PlatformWindow` 的 Windows 实现。
+//! Win32 窗口、鼠标事件、DPI 与上屏：`PlatformWindow` 的 Windows 实现。
 //!
 //! 上屏纪律（开发文档 §17 红线 3）：
 //! - **一次 `StretchDIBits`** 把整帧交给 GDI，不跨边界逐像素操作；
@@ -10,30 +10,39 @@
 //! - 鼠标按下即 `SetCapture`，保证拖出窗口仍能收到 `WM_MOUSEMOVE` / `WM_LBUTTONUP`；
 //! - `Esc` 与 `WM_CAPTURECHANGED` 都翻译成 `Cancel`，由 core 状态机决定语义。
 //!
-//! 说明：M0 用普通窗口 + `StretchDIBits` 验证颜色链路；桌面级逐像素透明
-//! （`WS_EX_LAYERED` + `UpdateLayeredWindow`）留到全屏遮罩真上屏时再评估。
+//! 重绘与 DPI（W4/D18–D19）：
+//! - 最近一帧 BGRA 存在 `WindowState`，`WM_PAINT` / `WM_PRINTCLIENT` 都能重放，
+//!   因此 `PrintWindow` 抓回与离屏 Pixmap 一致；
+//! - 进程启动时设 Per-Monitor V2 DPI 感知；`WM_DPICHANGED` 按系统建议矩形缩放。
 
 use std::collections::VecDeque;
 use std::ffi::{c_void, OsStr};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetDC, ReleaseDC, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBRUSH,
-    SRCCOPY,
+    BeginPaint, EndPaint, GetDC, ReleaseDC, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HBRUSH, HDC, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetWindowLongPtrW, LoadCursorW, PeekMessageW, PostQuitMessage, RegisterClassW,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MSG, PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE,
-    WM_CAPTURECHANGED, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CREATESTRUCTW, CS_HREDRAW,
+    CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_SHOW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT,
+    WM_PRINT, WM_PRINTCLIENT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use yuanhuishan_core::color::rgba_buf_to_bgra;
@@ -43,9 +52,23 @@ use yuanhuishan_core::platform::{PlatformWindow, PresentError};
 /// 事件队列上限：应用长时间不取事件时丢弃最旧的，避免无界增长。
 const MAX_QUEUED_EVENTS: usize = 1024;
 
+static DPI_INIT: OnceLock<()> = OnceLock::new();
+
+/// 进程级 DPI 感知只需设置一次；必须在创建任何窗口之前。
+fn enable_dpi_awareness() {
+    DPI_INIT.get_or_init(|| unsafe {
+        // 已由宿主程序设置过会失败，属正常。
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    });
+}
+
 #[derive(Default)]
 struct WindowState {
     events: VecDeque<PointerEvent>,
+    /// 最近一帧的预乘 BGRA；`WM_PAINT` / `WM_PRINTCLIENT` / `present` 共用。
+    frame: Vec<u8>,
+    frame_w: u32,
+    frame_h: u32,
 }
 
 impl WindowState {
@@ -55,21 +78,60 @@ impl WindowState {
         }
         self.events.push_back(ev);
     }
+
+    /// 把最近一帧画到指定 DC。返回 `StretchDIBits` 的原生返回值。
+    fn blit(&self, hdc: HDC) -> i32 {
+        if self.frame_w == 0 || self.frame_h == 0 || self.frame.is_empty() {
+            return 0;
+        }
+        let (w, h) = (self.frame_w, self.frame_h);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                // 负高度 = 自上而下 DIB，与 canvas 原点左上一致。
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            bmiColors: [Default::default()],
+        };
+        unsafe {
+            StretchDIBits(
+                hdc,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                Some(self.frame.as_ptr() as *const c_void),
+                &bmi,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            )
+        }
+    }
 }
 
-/// Win32 窗口句柄 + 事件队列 + 可复用的 BGRA 上屏缓冲。
+/// Win32 窗口句柄 + 事件队列 + 最近一帧。
 pub struct Win32Window {
     hwnd: HWND,
     width: u32,
     height: u32,
-    /// 事件队列放在堆上：地址稳定，`wnd_proc` 通过 `GWLP_USERDATA` 拿到它。
+    /// 事件与帧缓冲放在堆上：地址稳定，`wnd_proc` 通过 `GWLP_USERDATA` 拿到它。
     state: Box<WindowState>,
-    /// 上屏缓冲：避免每帧分配。RGBA → BGRA 换序在这里完成。
-    bgra: Vec<u8>,
 }
 
 fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// `WM_MOUSEMOVE` / `WM_LBUTTON*` 的 lparam 解码：低 16 位 x、高 16 位 y（有符号）。
@@ -80,11 +142,13 @@ fn lparam_point(lparam: LPARAM) -> (f32, f32) {
     (x as f32, y as f32)
 }
 
-unsafe fn push_event(hwnd: HWND, ev: PointerEvent) {
+unsafe fn with_state<R>(hwnd: HWND, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowState;
-    if let Some(state) = ptr.as_mut() {
-        state.push(ev);
-    }
+    ptr.as_mut().map(f)
+}
+
+unsafe fn push_event(hwnd: HWND, ev: PointerEvent) {
+    with_state(hwnd, |state| state.push(ev));
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -106,26 +170,88 @@ unsafe extern "system" fn wnd_proc(
             PostQuitMessage(0);
             LRESULT(0)
         }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            with_state(hwnd, |state| {
+                let _ = state.blit(hdc);
+            });
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        // `WM_PRINT` / `PrintWindow(flags = 0)` 走这里：把最近一帧原样交回。
+        // （`PW_RENDERFULLCONTENT` 由 DWM 直接抓表面，不经过窗口过程。）
+        WM_PRINT | WM_PRINTCLIENT => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            with_state(hwnd, |state| {
+                let _ = state.blit(hdc);
+            });
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1), // 整帧由 present 覆盖，避免闪烁
+        WM_DPICHANGED => {
+            let suggested = lparam.0 as *const RECT;
+            if let Some(r) = suggested.as_ref() {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    (r.right - r.left).max(1),
+                    (r.bottom - r.top).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = lparam_point(lparam);
-            push_event(hwnd, PointerEvent::Down { x, y, button: MouseButton::Left });
+            push_event(
+                hwnd,
+                PointerEvent::Down {
+                    x,
+                    y,
+                    button: MouseButton::Left,
+                },
+            );
             SetCapture(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_LBUTTONUP => {
             let (x, y) = lparam_point(lparam);
-            push_event(hwnd, PointerEvent::Up { x, y, button: MouseButton::Left });
+            push_event(
+                hwnd,
+                PointerEvent::Up {
+                    x,
+                    y,
+                    button: MouseButton::Left,
+                },
+            );
             let _ = ReleaseCapture();
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONDOWN => {
             let (x, y) = lparam_point(lparam);
-            push_event(hwnd, PointerEvent::Down { x, y, button: MouseButton::Right });
+            push_event(
+                hwnd,
+                PointerEvent::Down {
+                    x,
+                    y,
+                    button: MouseButton::Right,
+                },
+            );
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_RBUTTONUP => {
             let (x, y) = lparam_point(lparam);
-            push_event(hwnd, PointerEvent::Up { x, y, button: MouseButton::Right });
+            push_event(
+                hwnd,
+                PointerEvent::Up {
+                    x,
+                    y,
+                    button: MouseButton::Right,
+                },
+            );
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_MOUSEMOVE => {
@@ -143,7 +269,6 @@ unsafe extern "system" fn wnd_proc(
             push_event(hwnd, PointerEvent::Cancel);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
-        // 背景不清除：重绘由上层主动 present 控制，避免 DefWindowProc 擦成白底。
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -165,7 +290,11 @@ impl Win32Window {
         if width == 0 || height == 0 {
             return None;
         }
-        let hinstance = unsafe { GetModuleHandleW(None) }.ok().map(|h| HINSTANCE(h.0))?;
+        enable_dpi_awareness();
+
+        let hinstance = unsafe { GetModuleHandleW(None) }
+            .ok()
+            .map(|h| HINSTANCE(h.0))?;
         let class_name = wide("yuanhuishan_window");
         let title = wide(title);
 
@@ -191,20 +320,35 @@ impl Win32Window {
         } else {
             WS_OVERLAPPEDWINDOW
         };
+        let ex_style = WINDOW_EX_STYLE::default();
+
+        // 客户区精确等于 width×height：把窗口边框算进去，避免上屏被裁掉。
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: width as i32,
+            bottom: height as i32,
+        };
+        unsafe {
+            let dpi = GetDpiForSystem();
+            let _ = AdjustWindowRectExForDpi(&mut rect, style, false, ex_style, dpi);
+        }
+        let win_w = (rect.right - rect.left).max(width as i32);
+        let win_h = (rect.bottom - rect.top).max(height as i32);
 
         let mut state = Box::new(WindowState::default());
         let state_ptr = (&mut *state as *mut WindowState).cast::<c_void>();
 
         let hwnd = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
+                ex_style,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR(title.as_ptr()),
                 style,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                width as i32,
-                height as i32,
+                win_w,
+                win_h,
                 None,
                 None,
                 hinstance,
@@ -218,11 +362,26 @@ impl Win32Window {
             }
         }
 
-        Some(Self { hwnd, width, height, state, bgra: Vec::new() })
+        Some(Self {
+            hwnd,
+            width,
+            height,
+            state,
+        })
     }
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// 当前窗口 DPI 缩放（1.0 = 96 DPI）。文字系统按它缩放字号。
+    pub fn dpi_scale(&self) -> f32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
     }
 
     /// 处理当前线程所有待处理消息（非阻塞）。返回 false 表示收到 `WM_QUIT`。
@@ -265,47 +424,24 @@ impl PlatformWindow for Win32Window {
     fn present(&mut self, rgba: &[u8], w: u32, h: u32) -> Result<(), PresentError> {
         let expected = (w as usize) * (h as usize) * 4;
         if w == 0 || h == 0 || rgba.len() != expected {
-            return Err(PresentError::BufferSize { expected, actual: rgba.len() });
+            return Err(PresentError::BufferSize {
+                expected,
+                actual: rgba.len(),
+            });
         }
 
-        // 一次换序：预乘 RGBA -> Windows DIB 的 BGRA。
-        self.bgra.resize(expected, 0);
-        rgba_buf_to_bgra(&mut self.bgra, rgba);
-
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                // 负高度 = 自上而下 DIB，与 canvas 原点左上一致。
-                biHeight: -(h as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            bmiColors: [Default::default()],
-        };
+        // 一次换序：预乘 RGBA -> Windows DIB 的 BGRA，同时留作重绘帧。
+        self.state.frame.resize(expected, 0);
+        rgba_buf_to_bgra(&mut self.state.frame, rgba);
+        self.state.frame_w = w;
+        self.state.frame_h = h;
 
         unsafe {
             let hdc = GetDC(self.hwnd);
             if hdc.0.is_null() {
                 return Err(PresentError::Native(0));
             }
-            let written = StretchDIBits(
-                hdc,
-                0,
-                0,
-                w as i32,
-                h as i32,
-                0,
-                0,
-                w as i32,
-                h as i32,
-                Some(self.bgra.as_ptr() as *const c_void),
-                &bmi,
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            );
+            let written = self.state.blit(hdc);
             let _ = ReleaseDC(self.hwnd, hdc);
             if written == 0 || written == -1 {
                 return Err(PresentError::Native(written));
@@ -347,10 +483,23 @@ mod tests {
     fn event_queue_is_bounded() {
         let mut s = WindowState::default();
         for i in 0..(MAX_QUEUED_EVENTS + 10) {
-            s.push(PointerEvent::Move { x: i as f32, y: 0.0 });
+            s.push(PointerEvent::Move {
+                x: i as f32,
+                y: 0.0,
+            });
         }
         assert_eq!(s.events.len(), MAX_QUEUED_EVENTS, "队列必须有界");
         // 丢的是最旧的，队首应是第 10 个事件
-        assert_eq!(s.events.front(), Some(&PointerEvent::Move { x: 10.0, y: 0.0 }));
+        assert_eq!(
+            s.events.front(),
+            Some(&PointerEvent::Move { x: 10.0, y: 0.0 })
+        );
+    }
+
+    #[test]
+    fn empty_state_blit_is_noop() {
+        let s = WindowState::default();
+        let hdc = HDC(null_mut());
+        assert_eq!(s.blit(hdc), 0);
     }
 }

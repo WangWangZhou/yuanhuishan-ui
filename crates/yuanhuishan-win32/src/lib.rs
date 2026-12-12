@@ -7,9 +7,9 @@
 //! 平台 trait 定义在 `yuanhuishan-core::platform`，本 crate 只做 Windows 实现。
 
 #[cfg(windows)]
-pub mod window_win;
-#[cfg(windows)]
 pub mod text_win;
+#[cfg(windows)]
+pub mod window_win;
 
 #[cfg(windows)]
 pub use window_win::Win32Window;

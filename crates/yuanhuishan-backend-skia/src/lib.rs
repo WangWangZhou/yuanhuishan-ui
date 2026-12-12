@@ -41,21 +41,27 @@ impl SkiaBackend {
         );
         let row = self.surface.width() as usize * 4;
         self.cache.resize(row * self.surface.height() as usize, 0);
-        let _ = self.surface.read_pixels(&info, self.cache.as_mut_slice(), row);
+        let _ = self
+            .surface
+            .read_pixels(&info, self.cache.as_mut_slice(), row);
     }
 }
 
 impl CanvasBackend for SkiaBackend {
     fn new(w: u32, h: u32) -> Option<Self> {
-        let surface = skia_safe::Surfaces::raster_n32_premul(
-            (w as i32, h as i32))?;
-        let mut me = Self { surface, cache: Vec::new() };
+        let surface = skia_safe::Surfaces::raster_n32_premul((w as i32, h as i32))?;
+        let mut me = Self {
+            surface,
+            cache: Vec::new(),
+        };
         me.sync_cache();
         Some(me)
     }
 
     fn from_bgra(buf: &[u8], w: u32, h: u32) -> Option<Self> {
-        if w == 0 || h == 0 || buf.len() < (w * h * 4) as usize { return None; }
+        if w == 0 || h == 0 || buf.len() < (w * h * 4) as usize {
+            return None;
+        }
         let mut me = Self::new(w, h)?;
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         yuanhuishan_core::color::bgra_buf_to_rgba(&mut rgba, &buf[..(w * h * 4) as usize]);
@@ -70,8 +76,12 @@ impl CanvasBackend for SkiaBackend {
         Some(me)
     }
 
-    fn width(&self) -> u32 { self.surface.width() as u32 }
-    fn height(&self) -> u32 { self.surface.height() as u32 }
+    fn width(&self) -> u32 {
+        self.surface.width() as u32
+    }
+    fn height(&self) -> u32 {
+        self.surface.height() as u32
+    }
 
     fn clear(&mut self, c: Rgba) {
         self.surface.canvas().clear(color::to_color(c));
@@ -79,18 +89,22 @@ impl CanvasBackend for SkiaBackend {
     }
 
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
-        if w <= 0.0 || h <= 0.0 { return; }
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(c));
         paint.set_anti_alias(true);
-        self.surface.canvas().draw_rect(
-            skia_safe::Rect::from_xywh(x, y, w, h), &paint);
+        self.surface
+            .canvas()
+            .draw_rect(skia_safe::Rect::from_xywh(x, y, w, h), &paint);
         self.sync_cache();
     }
 
-    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                   c: Rgba, width: f32, dashed: bool) {
-        if w <= 0.0 || h <= 0.0 || width <= 0.0 { return; }
+    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba, width: f32, dashed: bool) {
+        if w <= 0.0 || h <= 0.0 || width <= 0.0 {
+            return;
+        }
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(c));
         paint.set_anti_alias(true);
@@ -99,29 +113,35 @@ impl CanvasBackend for SkiaBackend {
         if dashed {
             paint.set_path_effect(skia_safe::PathEffect::dash(&[4.0, 4.0], 0.0));
         }
-        self.surface.canvas().draw_rect(
-            skia_safe::Rect::from_xywh(x, y, w, h), &paint);
+        self.surface
+            .canvas()
+            .draw_rect(skia_safe::Rect::from_xywh(x, y, w, h), &paint);
         self.sync_cache();
     }
 
-    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                         radius: f32, c: Rgba) {
-        if w <= 0.0 || h <= 0.0 { return; }
+    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
         let r = radius.clamp(0.0, w.min(h) / 2.0);
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(c));
         paint.set_anti_alias(true);
         let mut path = skia_safe::Path::new();
         path.add_round_rect(
-            skia_safe::Rect::from_xywh(x, y, w, h), (r, r),
-            skia_safe::PathDirection::CW, None);
+            skia_safe::Rect::from_xywh(x, y, w, h),
+            (r, r),
+            skia_safe::PathDirection::CW,
+            None,
+        );
         self.surface.canvas().draw_path(&path, &paint);
         self.sync_cache();
     }
 
-    fn draw_text(&mut self, _ts: &dyn TextSystem,
-                 s: &str, x: f32, y: f32, size: f32, color: Rgba) {
-        if s.is_empty() { return; }
+    fn draw_text(&mut self, _ts: &dyn TextSystem, s: &str, x: f32, y: f32, size: f32, color: Rgba) {
+        if s.is_empty() {
+            return;
+        }
         // skia 后端走自带 textlayout / HarfBuzz+ICU，忽略注入的 _ts
         let mut paint = skia_safe::Paint::default();
         paint.set_color(color::to_color(color));
@@ -141,10 +161,19 @@ impl CanvasBackend for SkiaBackend {
         let _ = (x, y, w, h, block);
     }
 
-    fn rgba_bytes(&self) -> &[u8] { &self.cache }
+    fn rgba_bytes(&self) -> &[u8] {
+        &self.cache
+    }
 
     fn supports(&self, cap: Capability) -> bool {
-        matches!(cap, Capability::Gpu | Capability::Blur | Capability::Mosaic | Capability::RichText | Capability::Svg)
+        matches!(
+            cap,
+            Capability::Gpu
+                | Capability::Blur
+                | Capability::Mosaic
+                | Capability::RichText
+                | Capability::Svg
+        )
     }
 }
 

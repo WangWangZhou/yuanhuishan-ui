@@ -70,12 +70,51 @@ pub enum Capability {
 /// 从而实现 WYSIWYG 一致。禁止跨后端传递 `Pixmap` / `Surface` 等引擎原生类型。
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawOp {
-    FillRect { x: f32, y: f32, w: f32, h: f32, color: Rgba },
-    StrokeRect { x: f32, y: f32, w: f32, h: f32, color: Rgba, width: f32, dashed: bool },
-    RoundedRect { x: f32, y: f32, w: f32, h: f32, radius: f32, color: Rgba },
-    Text { s: String, x: f32, y: f32, size: f32, color: Rgba },
-    Blur { x: u32, y: u32, w: u32, h: u32, radius: u32 },
-    Mosaic { x: u32, y: u32, w: u32, h: u32, block: u32 },
+    FillRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Rgba,
+    },
+    StrokeRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Rgba,
+        width: f32,
+        dashed: bool,
+    },
+    RoundedRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: Rgba,
+    },
+    Text {
+        s: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Rgba,
+    },
+    Blur {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        radius: u32,
+    },
+    Mosaic {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        block: u32,
+    },
 }
 
 /// 渲染后端契约。impl 位于各自 crate，互不感知、互不可见：
@@ -97,14 +136,11 @@ pub trait CanvasBackend: Send {
 
     fn clear(&mut self, c: Rgba);
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba);
-    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                   c: Rgba, width: f32, dashed: bool);
-    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                         radius: f32, c: Rgba);
+    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba, width: f32, dashed: bool);
+    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba);
     /// 文字由后端内部完成：tiny-skia 走注入的 `TextSystem`(DirectWrite)，
     /// skia 走自带 textlayout（此时忽略 `_ts`）。业务层无感。
-    fn draw_text(&mut self, _ts: &dyn TextSystem,
-                 s: &str, x: f32, y: f32, size: f32, color: Rgba);
+    fn draw_text(&mut self, _ts: &dyn TextSystem, s: &str, x: f32, y: f32, size: f32, color: Rgba);
     fn blur_region(&mut self, x: u32, y: u32, w: u32, h: u32, radius: u32);
     fn mosaic_region(&mut self, x: u32, y: u32, w: u32, h: u32, block: u32);
 
@@ -112,7 +148,9 @@ pub trait CanvasBackend: Send {
     fn rgba_bytes(&self) -> &[u8];
 
     /// 能力查询。默认全不支持，后端按需覆写；上层据此降级而非 panic。
-    fn supports(&self, _cap: Capability) -> bool { false }
+    fn supports(&self, _cap: Capability) -> bool {
+        false
+    }
 
     /// 回放一份绘制指令（跨后端 WYSIWYG 的落地点）。默认逐条分派，后端可覆写做批处理。
     ///
@@ -121,14 +159,31 @@ pub trait CanvasBackend: Send {
     fn replay(&mut self, ops: &[DrawOp], ts: &dyn TextSystem) {
         for op in ops {
             match op {
-                DrawOp::FillRect { x, y, w, h, color } =>
-                    self.fill_rect(*x, *y, *w, *h, *color),
-                DrawOp::StrokeRect { x, y, w, h, color, width, dashed } =>
-                    self.stroke_rect(*x, *y, *w, *h, *color, *width, *dashed),
-                DrawOp::RoundedRect { x, y, w, h, radius, color } =>
-                    self.fill_rounded_rect(*x, *y, *w, *h, *radius, *color),
-                DrawOp::Text { s, x, y, size, color } =>
-                    self.draw_text(ts, s, *x, *y, *size, *color),
+                DrawOp::FillRect { x, y, w, h, color } => self.fill_rect(*x, *y, *w, *h, *color),
+                DrawOp::StrokeRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    color,
+                    width,
+                    dashed,
+                } => self.stroke_rect(*x, *y, *w, *h, *color, *width, *dashed),
+                DrawOp::RoundedRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    radius,
+                    color,
+                } => self.fill_rounded_rect(*x, *y, *w, *h, *radius, *color),
+                DrawOp::Text {
+                    s,
+                    x,
+                    y,
+                    size,
+                    color,
+                } => self.draw_text(ts, s, *x, *y, *size, *color),
                 DrawOp::Blur { x, y, w, h, radius } => {
                     if self.supports(Capability::Blur) {
                         self.blur_region(*x, *y, *w, *h, *radius);

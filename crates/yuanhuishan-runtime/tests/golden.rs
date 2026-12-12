@@ -22,7 +22,7 @@ use yuanhuishan_core::backend::{BackendKind, DrawOp};
 use yuanhuishan_core::canvas::Canvas2D;
 use yuanhuishan_core::color::Rgba;
 use yuanhuishan_core::text::{NoopText, TextSystem};
-use yuanhuishan_core::widget::{SelectionRect, Widget};
+use yuanhuishan_core::widget::{SelectionRect, Toolbar, Widget};
 use yuanhuishan_runtime::BackendRegistry;
 
 /// 几何图元阈值（测试文档：几何 SSIM ≥ 0.98）。
@@ -80,7 +80,9 @@ fn assert_golden(name: &str, rgba: &[u8], w: u32, h: u32) {
     save_png(&out, rgba, w, h);
 
     let baseline = baseline_dir().join(format!("{name}.png"));
-    let update = std::env::var("UPDATE_BASELINE").map(|v| v == "1").unwrap_or(false);
+    let update = std::env::var("UPDATE_BASELINE")
+        .map(|v| v == "1")
+        .unwrap_or(false);
     if update || !baseline.exists() {
         if let Some(parent) = baseline.parent() {
             std::fs::create_dir_all(parent).expect("创建基线目录失败");
@@ -91,7 +93,11 @@ fn assert_golden(name: &str, rgba: &[u8], w: u32, h: u32) {
     }
 
     let expected = tiny_skia::Pixmap::load_png(&baseline).expect("读取基线 PNG 失败");
-    assert_eq!((expected.width(), expected.height()), (w, h), "基线尺寸不符");
+    assert_eq!(
+        (expected.width(), expected.height()),
+        (w, h),
+        "基线尺寸不符"
+    );
     let sim = similarity(rgba, expected.data(), CHANNEL_TOLERANCE);
     assert!(
         sim >= GEOMETRY_MIN_SIMILARITY,
@@ -104,8 +110,18 @@ fn assert_golden(name: &str, rgba: &[u8], w: u32, h: u32) {
 fn mock_text() -> impl TextSystem {
     struct MockText;
     impl TextSystem for MockText {
-        fn draw(&self, buf: &mut [u8], w: u32, _h: u32, stride: usize,
-                _s: &str, x: f32, y: f32, _size: f32, color: Rgba) {
+        fn draw(
+            &self,
+            buf: &mut [u8],
+            w: u32,
+            _h: u32,
+            stride: usize,
+            _s: &str,
+            x: f32,
+            y: f32,
+            _size: f32,
+            color: Rgba,
+        ) {
             let px = x as usize;
             let py = y as usize;
             if px >= w as usize || stride == 0 || py >= buf.len() / stride {
@@ -150,7 +166,11 @@ fn golden_overlay_half() {
     canvas.fill_rect(100.0, 20.0, 60.0, 40.0, Rgba::new(0, 120, 255, 128));
 
     let rgba = canvas.rgba_bytes();
-    assert_eq!(rgba.len(), (W * H * 4) as usize, "rgba_bytes 必须是预乘 RGBA");
+    assert_eq!(
+        rgba.len(),
+        (W * H * 4) as usize,
+        "rgba_bytes 必须是预乘 RGBA"
+    );
 
     // ---- 防偏色：彩色半透明矩形内部，R 必须是预乘后的 200，双预乘会掉到 ~157 ----
     let [r, g, b, a] = pixel_at(rgba, W, 40, 40);
@@ -167,10 +187,13 @@ fn golden_overlay_half() {
 fn replay_dispatch_through_trait_object() {
     let mut canvas = canvas_of(8, 8);
     canvas.clear(Rgba::TRANSPARENT);
-    let ops = [
-        DrawOp::FillRect { x: 0.0, y: 0.0, w: 8.0, h: 8.0,
-                           color: Rgba::new(255, 102, 0, 200) },
-    ];
+    let ops = [DrawOp::FillRect {
+        x: 0.0,
+        y: 0.0,
+        w: 8.0,
+        h: 8.0,
+        color: Rgba::new(255, 102, 0, 200),
+    }];
     canvas.replay(&ops, &mock_text());
     let [r, g, b, a] = pixel_at(canvas.rgba_bytes(), 8, 4, 4);
     assert!(r.abs_diff(200) <= 2, "replay FillRect R 期望 200，实际 {r}");
@@ -238,7 +261,10 @@ fn dashed_border_has_gaps() {
     let solid_n = opaque_pixels(solid.rgba_bytes());
     let dash_n = opaque_pixels(dash.rgba_bytes());
     assert!(dash_n > 0, "虚线不能完全不画");
-    assert!(dash_n < solid_n, "虚线像素数应少于实线：solid={solid_n} dash={dash_n}");
+    assert!(
+        dash_n < solid_n,
+        "虚线像素数应少于实线：solid={solid_n} dash={dash_n}"
+    );
 }
 
 #[test]
@@ -249,4 +275,55 @@ fn golden_rounded_rect() {
     canvas.clear(Rgba::new(0x1e, 0x1e, 0x1e, 255));
     canvas.fill_rounded_rect(20.0, 20.0, 160.0, 80.0, 18.0, Rgba::new(255, 102, 0, 200));
     assert_golden("rounded_rect", canvas.rgba_bytes(), W, H);
+}
+
+// ---------------------------------------------------------------------------
+// W4 / M3：工具栏（D16 / D20）
+// ---------------------------------------------------------------------------
+
+const TOOLBAR_W: u32 = 340;
+const TOOLBAR_H: u32 = 100;
+
+/// 三个按钮分别处于普通 / 悬停 / 按下态，一张图覆盖三种配色。
+fn toolbar_scene() -> Canvas2D {
+    let mut canvas = canvas_of(TOOLBAR_W, TOOLBAR_H);
+    canvas.clear(Rgba::new(0x1e, 0x1e, 0x1e, 255));
+
+    let mut toolbar = Toolbar::new(
+        10.0,
+        20.0,
+        320.0,
+        60.0,
+        12.0,
+        Rgba::new(0x2a, 0x2a, 0x2a, 255),
+    );
+    toolbar = toolbar
+        .with_button("rect", "矩形", 96.0)
+        .with_button("arrow", "箭头", 96.0)
+        .with_button("text", "文字", 96.0);
+    toolbar.layout_row(8.0, 8.0);
+    toolbar.set_states(Some(1), Some(2));
+    toolbar.paint(&mut canvas, &mock_text());
+    canvas
+}
+
+#[test]
+fn golden_toolbar() {
+    let canvas = toolbar_scene();
+    let rgba = canvas.rgba_bytes().to_vec();
+
+    // 三个按钮的背景必须是三种不同亮度：普通 < 悬停、按下 < 普通。
+    let normal = pixel_at(&rgba, TOOLBAR_W, 30, 50)[0];
+    let hovered = pixel_at(&rgba, TOOLBAR_W, 134, 50)[0];
+    let pressed = pixel_at(&rgba, TOOLBAR_W, 238, 50)[0];
+    assert!(
+        hovered > normal,
+        "悬停态应更亮：normal={normal} hovered={hovered}"
+    );
+    assert!(
+        pressed < normal,
+        "按下态应更暗：normal={normal} pressed={pressed}"
+    );
+
+    assert_golden("toolbar", &rgba, TOOLBAR_W, TOOLBAR_H);
 }

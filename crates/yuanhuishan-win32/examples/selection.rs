@@ -29,8 +29,15 @@ fn render(canvas: &mut Canvas2D, selected: Option<Rect>) {
     canvas.clear(OVERLAY);
     if let Some(r) = selected {
         if r.w >= 1.0 && r.h >= 1.0 {
-            SelectionRect { x: r.x, y: r.y, w: r.w, h: r.h, border: BORDER, dashed: false }
-                .paint(canvas, &NoopText);
+            SelectionRect {
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+                border: BORDER,
+                dashed: false,
+            }
+            .paint(canvas, &NoopText);
         }
     }
 }

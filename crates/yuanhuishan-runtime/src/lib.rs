@@ -22,8 +22,7 @@ use yuanhuishan_core::backend::{BackendKind, CanvasBackend};
 pub type BackendCtor = Box<dyn Fn(u32, u32) -> Option<Box<dyn CanvasBackend>> + Send + Sync>;
 
 /// 抓屏缓冲构造闭包类型（BGRA → 后端实例）。
-pub type BgraCtor =
-    Box<dyn Fn(&[u8], u32, u32) -> Option<Box<dyn CanvasBackend>> + Send + Sync>;
+pub type BgraCtor = Box<dyn Fn(&[u8], u32, u32) -> Option<Box<dyn CanvasBackend>> + Send + Sync>;
 
 /// 后端注册表。支持：
 /// - **编译期多选一**：只启用一个 feature 时，表里只有一项；
@@ -37,7 +36,10 @@ pub struct BackendRegistry {
 impl BackendRegistry {
     /// 按编译期 feature 收集可用后端。加后端 = 在这里加一个 cfg 分支。
     pub fn new() -> Self {
-        let mut reg = Self { ctors: Vec::new(), bgra_ctors: Vec::new() };
+        let mut reg = Self {
+            ctors: Vec::new(),
+            bgra_ctors: Vec::new(),
+        };
 
         #[cfg(feature = "backend-tiny-skia")]
         {
@@ -69,8 +71,7 @@ impl BackendRegistry {
             reg.register_from_bgra(
                 BackendKind::Skia,
                 Box::new(|buf, w, h| {
-                    SkiaBackend::from_bgra(buf, w, h)
-                        .map(|b| Box::new(b) as Box<dyn CanvasBackend>)
+                    SkiaBackend::from_bgra(buf, w, h).map(|b| Box::new(b) as Box<dyn CanvasBackend>)
                 }),
             );
         }
@@ -107,7 +108,8 @@ impl BackendRegistry {
 
     /// 创建指定后端的实例。不可用则返回 None（由调用方降级，不 panic）。
     pub fn create(&self, kind: BackendKind, w: u32, h: u32) -> Option<Box<dyn CanvasBackend>> {
-        self.ctors.iter()
+        self.ctors
+            .iter()
             .find(|(k, _)| *k == kind)
             .and_then(|(_, ctor)| ctor(w, h))
     }
@@ -128,13 +130,14 @@ impl BackendRegistry {
 
     /// 创建默认后端（注册表第一项）。
     pub fn create_default(&self, w: u32, h: u32) -> Option<Box<dyn CanvasBackend>> {
-        self.ctors.first()
-            .and_then(|(_, ctor)| ctor(w, h))
+        self.ctors.first().and_then(|(_, ctor)| ctor(w, h))
     }
 }
 
 impl Default for BackendRegistry {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -144,8 +147,14 @@ mod tests {
     #[test]
     fn registry_reports_available_backends() {
         let reg = BackendRegistry::new();
-        assert!(reg.is_available(BackendKind::TinySkia), "默认构建必须含 tiny-skia");
-        assert!(!reg.is_available(BackendKind::Canvas), "canvas 后端未实现，不应注册");
+        assert!(
+            reg.is_available(BackendKind::TinySkia),
+            "默认构建必须含 tiny-skia"
+        );
+        assert!(
+            !reg.is_available(BackendKind::Canvas),
+            "canvas 后端未实现，不应注册"
+        );
     }
 
     #[test]
@@ -155,7 +164,11 @@ mod tests {
         assert!(b.is_some(), "tiny-skia 后端应能构造");
         let b = b.unwrap();
         assert_eq!((b.width(), b.height()), (64, 48));
-        assert_eq!(b.rgba_bytes().len(), 64 * 48 * 4, "rgba_bytes 必须是预乘 RGBA");
+        assert_eq!(
+            b.rgba_bytes().len(),
+            64 * 48 * 4,
+            "rgba_bytes 必须是预乘 RGBA"
+        );
     }
 
     #[test]

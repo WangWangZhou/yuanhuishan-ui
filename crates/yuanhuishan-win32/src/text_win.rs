@@ -30,8 +30,8 @@ use windows::core::{implement, IUnknown, PCWSTR};
 use windows::Win32::Foundation::{BOOL, COLORREF, RECT};
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteBitmapRenderTarget, IDWriteFactory, IDWriteGdiInterop,
-    IDWriteInlineObject, IDWriteRenderingParams, IDWriteTextLayout, IDWriteTextRenderer,
-    IDWriteTextRenderer_Impl, IDWritePixelSnapping_Impl, DWRITE_FACTORY_TYPE_SHARED,
+    IDWriteInlineObject, IDWritePixelSnapping_Impl, IDWriteRenderingParams, IDWriteTextLayout,
+    IDWriteTextRenderer, IDWriteTextRenderer_Impl, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_GLYPH_RUN, DWRITE_GLYPH_RUN_DESCRIPTION, DWRITE_MATRIX, DWRITE_MEASURING_MODE,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL,
@@ -58,10 +58,13 @@ pub struct DirectWriteText {
 impl DirectWriteText {
     /// 新建文字系统；`dpi` 一般取 `GetDpiForWindow(hwnd) / 96.0`。
     pub fn new(dpi: f32) -> Option<Self> {
-        let dpi = if dpi.is_finite() && dpi > 0.0 { dpi } else { 1.0 };
+        let dpi = if dpi.is_finite() && dpi > 0.0 {
+            dpi
+        } else {
+            1.0
+        };
         unsafe {
-            let factory: IDWriteFactory =
-                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
             let gdi_interop = factory.GetGdiInterop().ok()?;
             // clearTypeLevel = 0 → 灰度抗锯齿，避免彩色子像素条纹干扰 alpha 提取。
             let rendering_params = factory
@@ -74,7 +77,12 @@ impl DirectWriteText {
                 )
                 .or_else(|_| factory.CreateRenderingParams())
                 .ok()?;
-            Some(Self { factory, gdi_interop, rendering_params, dpi })
+            Some(Self {
+                factory,
+                gdi_interop,
+                rendering_params,
+                dpi,
+            })
         }
     }
 
@@ -99,8 +107,12 @@ impl DirectWriteText {
                     PCWSTR(locale.as_ptr()),
                 )
                 .ok()?;
-            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING).ok()?;
-            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;
+            format
+                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)
+                .ok()?;
+            format
+                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+                .ok()?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
 
             let utf16: Vec<u16> = s.encode_utf16().collect();
@@ -127,7 +139,9 @@ impl TextSystem for DirectWriteText {
         if s.is_empty() || w == 0 || h == 0 || stride < w as usize * 4 {
             return;
         }
-        let Some(layout) = self.layout(s, size) else { return; };
+        let Some(layout) = self.layout(s, size) else {
+            return;
+        };
 
         let Ok(rt) = (unsafe { self.gdi_interop.CreateBitmapRenderTarget(None, w, h) }) else {
             return;
@@ -136,7 +150,12 @@ impl TextSystem for DirectWriteText {
         unsafe {
             let hdc = rt.GetMemoryDC();
             // 黑底：亮度即覆盖度。
-            let rect = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: w as i32,
+                bottom: h as i32,
+            };
             let black = HBRUSH(GetStockObject(BLACK_BRUSH).0);
             FillRect(hdc, &rect, black);
 
@@ -187,7 +206,9 @@ impl TextSystem for DirectWriteText {
         if s.is_empty() {
             return (0.0, 0.0);
         }
-        let Some(layout) = self.layout(s, size) else { return (0.0, 0.0) };
+        let Some(layout) = self.layout(s, size) else {
+            return (0.0, 0.0);
+        };
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
             if layout.GetMetrics(&mut metrics).is_err() {
@@ -202,14 +223,7 @@ impl TextSystem for DirectWriteText {
 ///
 /// `mask` 是 DIB 读回的 BGRA（灰度白字），取最大通道作为覆盖度。
 /// `color` 是接口层的**非预乘**颜色。
-fn composite_premul(
-    buf: &mut [u8],
-    stride: usize,
-    w: u32,
-    h: u32,
-    mask: &[u8],
-    color: Rgba,
-) {
+fn composite_premul(buf: &mut [u8], stride: usize, w: u32, h: u32, mask: &[u8], color: Rgba) {
     let [cr, cg, cb, ca] = color.premultiply_u8();
     let ca = ca as u32;
     let (mask, _) = mask.as_chunks::<4>();
@@ -237,9 +251,8 @@ fn composite_premul(
                 continue;
             }
             let inv = 255 - sa;
-            let over = |sc: u32, dc: u8| -> u8 {
-                (sc + (dc as u32 * inv + 127) / 255).min(255) as u8
-            };
+            let over =
+                |sc: u32, dc: u8| -> u8 { (sc + (dc as u32 * inv + 127) / 255).min(255) as u8 };
             buf[di] = over(sr, buf[di]);
             buf[di + 1] = over(sg, buf[di + 1]);
             buf[di + 2] = over(sb, buf[di + 2]);
@@ -277,7 +290,14 @@ impl IDWritePixelSnapping_Impl for BitmapTextRenderer_Impl {
     ) -> windows::core::Result<()> {
         unsafe {
             if let Some(t) = transform.as_mut() {
-                *t = DWRITE_MATRIX { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, dx: 0.0, dy: 0.0 };
+                *t = DWRITE_MATRIX {
+                    m11: 1.0,
+                    m12: 0.0,
+                    m21: 0.0,
+                    m22: 1.0,
+                    dx: 0.0,
+                    dy: 0.0,
+                };
             }
         }
         Ok(())

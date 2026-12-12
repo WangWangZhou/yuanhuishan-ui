@@ -41,21 +41,36 @@ fn non_background_pixels(rgba: &[u8]) -> usize {
 
 #[test]
 fn directwrite_factory_available() {
-    assert!(DirectWriteText::new(1.0).is_some(), "必须能拿到 IDWriteFactory + GDI interop");
+    assert!(
+        DirectWriteText::new(1.0).is_some(),
+        "必须能拿到 IDWriteFactory + GDI interop"
+    );
 }
 
 #[test]
 fn measure_returns_positive_size() {
     let ts = DirectWriteText::new(1.0).expect("DirectWrite");
     let (w, h) = ts.measure("Hello", 28.0);
-    assert!(w > 10.0 && h > 10.0, "measure 应返回正的文本尺寸，实际 {w}x{h}");
+    assert!(
+        w > 10.0 && h > 10.0,
+        "measure 应返回正的文本尺寸，实际 {w}x{h}"
+    );
 }
 
 #[test]
 fn measure_scales_with_dpi() {
-    let at_100 = DirectWriteText::new(1.0).expect("DirectWrite").measure("Hello", 28.0).0;
-    let at_200 = DirectWriteText::new(2.0).expect("DirectWrite").measure("Hello", 28.0).0;
-    assert!(at_200 > at_100 * 1.8, "2x DPI 的文本宽度应接近 2x：{at_100} → {at_200}");
+    let at_100 = DirectWriteText::new(1.0)
+        .expect("DirectWrite")
+        .measure("Hello", 28.0)
+        .0;
+    let at_200 = DirectWriteText::new(2.0)
+        .expect("DirectWrite")
+        .measure("Hello", 28.0)
+        .0;
+    assert!(
+        at_200 > at_100 * 1.8,
+        "2x DPI 的文本宽度应接近 2x：{at_100} → {at_200}"
+    );
 }
 
 #[test]
@@ -116,7 +131,9 @@ fn assert_text_golden(dpi: u32, dpi_scale: f32) {
     }
 
     let baseline = baseline_dir(dpi).join(format!("{name}.png"));
-    let update = std::env::var("UPDATE_BASELINE").map(|v| v == "1").unwrap_or(false);
+    let update = std::env::var("UPDATE_BASELINE")
+        .map(|v| v == "1")
+        .unwrap_or(false);
     if update || !baseline.exists() {
         if let Some(parent) = baseline.parent() {
             std::fs::create_dir_all(parent).expect("创建基线目录");
@@ -127,9 +144,17 @@ fn assert_text_golden(dpi: u32, dpi_scale: f32) {
     }
 
     let expected = tiny_skia::Pixmap::load_png(&baseline).expect("读取文字基线失败");
-    assert_eq!((expected.width(), expected.height()), (W, H), "基线尺寸不符");
+    assert_eq!(
+        (expected.width(), expected.height()),
+        (W, H),
+        "基线尺寸不符"
+    );
     let sim = similarity(&rgba, expected.data(), 2);
-    assert!(sim >= 0.90, "DPI {dpi}% 文字黄金图相似度 {sim:.4} < 0.90，实际图 {}", out.display());
+    assert!(
+        sim >= 0.90,
+        "DPI {dpi}% 文字黄金图相似度 {sim:.4} < 0.90，实际图 {}",
+        out.display()
+    );
 }
 
 #[test]

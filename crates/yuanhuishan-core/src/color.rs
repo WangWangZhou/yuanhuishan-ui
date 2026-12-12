@@ -43,20 +43,33 @@ impl Rgba {
     #[inline]
     pub fn premultiply_f32(self) -> [f32; 4] {
         let a = self.a as f32 / 255.0;
-        [self.r as f32 / 255.0 * a,
-         self.g as f32 / 255.0 * a,
-         self.b as f32 / 255.0 * a,
-         a]
+        [
+            self.r as f32 / 255.0 * a,
+            self.g as f32 / 255.0 * a,
+            self.b as f32 / 255.0 * a,
+            a,
+        ]
     }
 
     /// 只归一化到 0..=1，**不做预乘**。
     /// 供后端把 Rgba 交给会自行预乘的 API（如 tiny-skia `Paint` / `Color`）使用。
     #[inline]
     pub fn normalized(self) -> [f32; 4] {
-        [self.r as f32 / 255.0,
-         self.g as f32 / 255.0,
-         self.b as f32 / 255.0,
-         self.a as f32 / 255.0]
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
+    }
+
+    /// 按比例缩放 RGB（alpha 不变）。用于 hover/pressed 等状态色。
+    ///
+    /// 结果四舍五入并夹在 0..=255，保证黄金图确定性。
+    #[inline]
+    pub fn scaled(self, factor: f32) -> Self {
+        let f = |c: u8| -> u8 { ((c as f32 * factor).round().clamp(0.0, 255.0)) as u8 };
+        Self::new(f(self.r), f(self.g), f(self.b), self.a)
     }
 
     /// BGRA -> RGBA 单像素换序（抓屏缓冲是 BGRA）。
@@ -114,7 +127,6 @@ pub fn rgba_buf_to_bgra(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,17 +134,26 @@ mod tests {
     /// 计划文档 D2 验收：alpha = 0/128/255 三档边界精确断言。
     #[test]
     fn premul_alpha_boundaries_exact_bytes() {
-        assert_eq!(Rgba::new(255, 255, 255, 0).premultiply_u8(),   [0, 0, 0, 0]);
-        assert_eq!(Rgba::new(255, 255, 255, 255).premultiply_u8(), [255, 255, 255, 255]);
-        assert_eq!(Rgba::new(255, 0, 0, 128).premultiply_u8(),     [128, 0, 0, 128]);
+        assert_eq!(Rgba::new(255, 255, 255, 0).premultiply_u8(), [0, 0, 0, 0]);
+        assert_eq!(
+            Rgba::new(255, 255, 255, 255).premultiply_u8(),
+            [255, 255, 255, 255]
+        );
+        assert_eq!(Rgba::new(255, 0, 0, 128).premultiply_u8(), [128, 0, 0, 128]);
     }
 
     /// ★ 防回归：旧实现双预乘会把彩色半透明压暗。这个用例在旧版下会失败。
     /// 黑色遮罩 (0,0,0,128) 因 rgb=0 掩盖不了问题，所以必须用彩色。
     #[test]
     fn premul_color_semitransparent_not_darkened() {
-        assert_eq!(Rgba::new(255, 102, 0, 200).premultiply_u8(), [200, 80, 0, 200]);
-        assert_eq!(Rgba::new(200, 100, 50, 128).premultiply_u8(), [100, 50, 25, 128]);
+        assert_eq!(
+            Rgba::new(255, 102, 0, 200).premultiply_u8(),
+            [200, 80, 0, 200]
+        );
+        assert_eq!(
+            Rgba::new(200, 100, 50, 128).premultiply_u8(),
+            [100, 50, 25, 128]
+        );
     }
 
     /// normalized 不预乘：交给会自行预乘的 Paint，避免 alpha²。
@@ -143,8 +164,31 @@ mod tests {
     }
 
     #[test]
+    fn scaled_clamps_and_keeps_alpha() {
+        assert_eq!(
+            Rgba::new(100, 50, 0, 128).scaled(1.0),
+            Rgba::new(100, 50, 0, 128)
+        );
+        assert_eq!(
+            Rgba::new(100, 50, 0, 128).scaled(2.0),
+            Rgba::new(200, 100, 0, 128)
+        );
+        assert_eq!(
+            Rgba::new(200, 100, 10, 255).scaled(2.0),
+            Rgba::new(255, 200, 20, 255)
+        );
+        assert_eq!(
+            Rgba::new(100, 50, 0, 255).scaled(0.5),
+            Rgba::new(50, 25, 0, 255)
+        );
+    }
+
+    #[test]
     fn bgra_swap() {
-        assert_eq!(Rgba::bgra_to_rgba([0x10, 0x20, 0x30, 0xFF]), [0x30, 0x20, 0x10, 0xFF]);
+        assert_eq!(
+            Rgba::bgra_to_rgba([0x10, 0x20, 0x30, 0xFF]),
+            [0x30, 0x20, 0x10, 0xFF]
+        );
     }
 
     #[test]

@@ -37,9 +37,20 @@ pub enum MouseButton {
 /// 平台无关的指针事件（由 Win32 消息等翻译而来）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEvent {
-    Down { x: f32, y: f32, button: MouseButton },
-    Move { x: f32, y: f32 },
-    Up { x: f32, y: f32, button: MouseButton },
+    Down {
+        x: f32,
+        y: f32,
+        button: MouseButton,
+    },
+    Move {
+        x: f32,
+        y: f32,
+    },
+    Up {
+        x: f32,
+        y: f32,
+        button: MouseButton,
+    },
     /// 取消：Esc、窗口失去鼠标捕获、系统中断、应用主动取消。
     Cancel,
 }
@@ -112,7 +123,14 @@ impl SelectionMachine {
     /// 状态迁移的唯一入口。
     pub fn handle(&mut self, ev: PointerEvent) -> SelectionUpdate {
         match (self.phase, ev) {
-            (Phase::Idle, PointerEvent::Down { x, y, button: MouseButton::Left }) => {
+            (
+                Phase::Idle,
+                PointerEvent::Down {
+                    x,
+                    y,
+                    button: MouseButton::Left,
+                },
+            ) => {
                 self.origin = Point::new(x, y);
                 self.current = self.origin;
                 self.phase = Phase::Dragging;
@@ -122,7 +140,14 @@ impl SelectionMachine {
                 self.current = Point::new(x, y);
                 SelectionUpdate::Changed(self.rect())
             }
-            (Phase::Dragging, PointerEvent::Up { x, y, button: MouseButton::Left }) => {
+            (
+                Phase::Dragging,
+                PointerEvent::Up {
+                    x,
+                    y,
+                    button: MouseButton::Left,
+                },
+            ) => {
                 self.current = Point::new(x, y);
                 self.phase = Phase::Idle;
                 let rect = self.rect();
@@ -154,11 +179,19 @@ mod tests {
     use super::*;
 
     fn down(x: f32, y: f32) -> PointerEvent {
-        PointerEvent::Down { x, y, button: MouseButton::Left }
+        PointerEvent::Down {
+            x,
+            y,
+            button: MouseButton::Left,
+        }
     }
 
     fn up(x: f32, y: f32) -> PointerEvent {
-        PointerEvent::Up { x, y, button: MouseButton::Left }
+        PointerEvent::Up {
+            x,
+            y,
+            button: MouseButton::Left,
+        }
     }
 
     #[test]
@@ -166,7 +199,10 @@ mod tests {
         let mut m = SelectionMachine::new();
         assert_eq!(m.phase(), Phase::Idle);
 
-        assert_eq!(m.handle(down(10.0, 20.0)), SelectionUpdate::Started(Rect::new(10.0, 20.0, 0.0, 0.0)));
+        assert_eq!(
+            m.handle(down(10.0, 20.0)),
+            SelectionUpdate::Started(Rect::new(10.0, 20.0, 0.0, 0.0))
+        );
         assert_eq!(m.phase(), Phase::Dragging);
 
         assert_eq!(
@@ -217,7 +253,10 @@ mod tests {
     #[test]
     fn move_and_up_without_down_are_ignored() {
         let mut m = SelectionMachine::new();
-        assert_eq!(m.handle(PointerEvent::Move { x: 5.0, y: 5.0 }), SelectionUpdate::None);
+        assert_eq!(
+            m.handle(PointerEvent::Move { x: 5.0, y: 5.0 }),
+            SelectionUpdate::None
+        );
         assert_eq!(m.handle(up(5.0, 5.0)), SelectionUpdate::None);
     }
 
@@ -232,7 +271,11 @@ mod tests {
     #[test]
     fn non_left_button_does_not_start() {
         let mut m = SelectionMachine::new();
-        let right = PointerEvent::Down { x: 1.0, y: 1.0, button: MouseButton::Right };
+        let right = PointerEvent::Down {
+            x: 1.0,
+            y: 1.0,
+            button: MouseButton::Right,
+        };
         assert_eq!(m.handle(right), SelectionUpdate::None);
         assert_eq!(m.phase(), Phase::Idle);
     }

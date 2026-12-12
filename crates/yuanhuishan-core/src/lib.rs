@@ -16,6 +16,7 @@
 //! - [`platform`]：`PlatformWindow` 上屏契约
 //! - [`text`]：`TextSystem` 文字栅格化契约
 //! - [`widget`]：控件层
+//! - [`ui`]：控件事件分发（命中 → 消费 → 回调，未消费向上冒泡）
 //! - [`schema`] / [`hot_reload`]：`.yhs` 解析与 HMR（W6/W8 补齐）
 
 pub mod backend;
@@ -27,6 +28,7 @@ pub mod hot_reload;
 pub mod platform;
 pub mod schema;
 pub mod text;
+pub mod ui;
 pub mod widget;
 
 pub use backend::{BackendKind, CanvasBackend, Capability, DrawOp};
@@ -36,3 +38,5 @@ pub use event::{MouseButton, PointerEvent, SelectionMachine, SelectionUpdate};
 pub use geom::{merge_dirty, Point, Rect};
 pub use platform::{PlatformWindow, PresentError};
 pub use text::TextSystem;
+pub use ui::Ui;
+pub use widget::{Button, ButtonState, SelectionRect, Toolbar, Widget, WidgetId};

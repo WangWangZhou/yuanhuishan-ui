@@ -46,13 +46,38 @@ fn main() {
     };
 
     canvas.clear(Rgba::new(0x18, 0x18, 0x18, 255));
-    canvas.draw_text(&text, "English: Hello, yuanhuishan", 32.0, 32.0, 32.0, Rgba::WHITE);
-    canvas.draw_text(&text, "中文：鸢晖嬗，文字必须出来", 32.0, 96.0, 32.0,
-                     Rgba::new(0x66, 0xcc, 0xff, 255));
-    canvas.draw_text(&text, "Emoji: 🙂 😀 🚀", 32.0, 160.0, 32.0,
-                     Rgba::new(0xff, 0xcc, 0x66, 255));
-    canvas.draw_text(&text, "半透明红字 alpha=160", 32.0, 224.0, 24.0,
-                     Rgba::new(0xff, 0x55, 0x55, 160));
+    canvas.draw_text(
+        &text,
+        "English: Hello, yuanhuishan",
+        32.0,
+        32.0,
+        32.0,
+        Rgba::WHITE,
+    );
+    canvas.draw_text(
+        &text,
+        "中文：鸢晖嬗，文字必须出来",
+        32.0,
+        96.0,
+        32.0,
+        Rgba::new(0x66, 0xcc, 0xff, 255),
+    );
+    canvas.draw_text(
+        &text,
+        "Emoji: 🙂 😀 🚀",
+        32.0,
+        160.0,
+        32.0,
+        Rgba::new(0xff, 0xcc, 0x66, 255),
+    );
+    canvas.draw_text(
+        &text,
+        "半透明红字 alpha=160",
+        32.0,
+        224.0,
+        24.0,
+        Rgba::new(0xff, 0x55, 0x55, 160),
+    );
 
     if let Err(e) = window.present(canvas.rgba_bytes(), W, H) {
         eprintln!("上屏失败：{e}");

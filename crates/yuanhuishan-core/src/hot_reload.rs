@@ -9,9 +9,18 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Patch {
-    Add { path: String, node: UISchema },
-    Remove { path: String },
-    SetProp { path: String, key: String, value: String },
+    Add {
+        path: String,
+        node: UISchema,
+    },
+    Remove {
+        path: String,
+    },
+    SetProp {
+        path: String,
+        key: String,
+        value: String,
+    },
 }
 
 fn prop_to_string(v: &PropValue) -> String {
@@ -30,8 +39,13 @@ fn prop_to_string(v: &PropValue) -> String {
 pub fn diff_schema(old: &UISchema, new: &UISchema) -> Vec<Patch> {
     if old.version != new.version {
         return vec![
-            Patch::Remove { path: String::new() },
-            Patch::Add { path: String::new(), node: new.clone() },
+            Patch::Remove {
+                path: String::new(),
+            },
+            Patch::Add {
+                path: String::new(),
+                node: new.clone(),
+            },
         ];
     }
     let mut patches = Vec::new();
@@ -82,10 +96,14 @@ mod tests {
 
     #[test]
     fn diff_root_props() {
-        let old = parse_yhs(r##"{"version":1,"content":[],"root":{"props":{"background":"#000000ff"}}}"##)
-            .expect("old");
-        let new = parse_yhs(r##"{"version":1,"content":[],"root":{"props":{"background":"#ffffffff"}}}"##)
-            .expect("new");
+        let old = parse_yhs(
+            r##"{"version":1,"content":[],"root":{"props":{"background":"#000000ff"}}}"##,
+        )
+        .expect("old");
+        let new = parse_yhs(
+            r##"{"version":1,"content":[],"root":{"props":{"background":"#ffffffff"}}}"##,
+        )
+        .expect("new");
         let patches = diff_schema(&old, &new);
         assert_eq!(patches.len(), 1);
         assert!(matches!(&patches[0], Patch::SetProp { key, .. } if key == "background"));

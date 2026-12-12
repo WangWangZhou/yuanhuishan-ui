@@ -5,58 +5,237 @@ use crate::canvas::Canvas2D;
 use crate::color::Rgba;
 use crate::text::TextSystem;
 
+/// 稳定控件 ID：事件回调、HMR 状态回填都按它索引（开发文档 §10.3）。
+pub type WidgetId = String;
+
 pub trait Widget {
     fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem);
     fn hit_test(&self, x: f32, y: f32) -> bool;
 }
 
 /// 全屏半透明遮罩。
-pub struct Overlay { pub color: Rgba }
+pub struct Overlay {
+    pub color: Rgba,
+}
 impl Widget for Overlay {
     fn paint(&self, c: &mut Canvas2D, _ts: &dyn TextSystem) {
         c.clear(self.color);
     }
-    fn hit_test(&self, _x: f32, _y: f32) -> bool { false }
+    fn hit_test(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
 }
 
 /// 选区框（拖拽中/完成）。
 pub struct SelectionRect {
-    pub x: f32, pub y: f32, pub w: f32, pub h: f32,
-    pub border: Rgba, pub dashed: bool,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub border: Rgba,
+    pub dashed: bool,
 }
 impl Widget for SelectionRect {
     fn paint(&self, c: &mut Canvas2D, _ts: &dyn TextSystem) {
-        c.stroke_rect(self.x, self.y, self.w, self.h, self.border, 2.0, self.dashed);
+        c.stroke_rect(
+            self.x,
+            self.y,
+            self.w,
+            self.h,
+            self.border,
+            2.0,
+            self.dashed,
+        );
     }
     fn hit_test(&self, x: f32, y: f32) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+}
+
+/// 按钮的交互态。颜色由 `bg` 按比例缩放得到，保证单一色源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonState {
+    #[default]
+    Normal,
+    Hovered,
+    Pressed,
+}
+
+impl ButtonState {
+    /// 状态对应的 RGB 缩放系数（alpha 不变）。
+    pub const fn scale(self) -> f32 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Hovered => 1.35,
+            Self::Pressed => 0.72,
+        }
     }
 }
 
 /// 工具栏按钮。
+#[derive(Debug, Clone)]
 pub struct Button {
     pub label: String,
-    pub x: f32, pub y: f32, pub w: f32, pub h: f32,
-    pub bg: Rgba, pub fg: Rgba, pub radius: f32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub bg: Rgba,
+    pub fg: Rgba,
+    pub radius: f32,
+    pub state: ButtonState,
 }
+
+impl Button {
+    /// 默认深色按钮（工具栏图标/文字用）。
+    pub fn new(label: impl Into<String>, x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            label: label.into(),
+            x,
+            y,
+            w,
+            h,
+            bg: Rgba::new(0x3c, 0x3c, 0x3c, 255),
+            fg: Rgba::WHITE,
+            radius: 6.0,
+            state: ButtonState::Normal,
+        }
+    }
+}
+
 impl Widget for Button {
     fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem) {
-        c.fill_rounded_rect(self.x, self.y, self.w, self.h, self.radius, self.bg);
+        let bg = self.bg.scaled(self.state.scale());
+        c.fill_rounded_rect(self.x, self.y, self.w, self.h, self.radius, bg);
         let fs = 14.0;
-        c.draw_text(ts, &self.label, self.x + 8.0, self.y + self.h / 2.0 - fs / 2.0, fs, self.fg);
+        c.draw_text(
+            ts,
+            &self.label,
+            self.x + 8.0,
+            self.y + self.h / 2.0 - fs / 2.0,
+            fs,
+            self.fg,
+        );
     }
     fn hit_test(&self, x: f32, y: f32) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
 }
 
+/// 工具栏中的一个具名按钮。
+#[derive(Debug, Clone)]
+pub struct ToolbarItem {
+    pub id: WidgetId,
+    pub button: Button,
+}
+
+/// 圆角工具栏：背景 + 一排按钮。
+///
+/// 按钮位置由 [`Toolbar::layout_row`] 统一排版；事件层按 [`Toolbar::hit_button`]
+/// 做命中测试，按 id 派发回调（见 `crate::ui::Ui`）。
+#[derive(Debug, Clone)]
+pub struct Toolbar {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius: f32,
+    pub bg: Rgba,
+    pub items: Vec<ToolbarItem>,
+}
+
+impl Toolbar {
+    pub fn new(x: f32, y: f32, w: f32, h: f32, radius: f32, bg: Rgba) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            radius,
+            bg,
+            items: Vec::new(),
+        }
+    }
+
+    /// 追加一个按钮（位置在 `layout_row` 里统一计算）。
+    pub fn with_button(
+        mut self,
+        id: impl Into<WidgetId>,
+        label: impl Into<String>,
+        width: f32,
+    ) -> Self {
+        let id = id.into();
+        let button = Button::new(label, 0.0, 0.0, width, self.h);
+        self.items.push(ToolbarItem { id, button });
+        self
+    }
+
+    /// 水平排布：等高的按钮从左到右，带内边距与间距。
+    pub fn layout_row(&mut self, padding: f32, gap: f32) {
+        let inner_h = (self.h - 2.0 * padding).max(1.0);
+        let y = self.y + padding;
+        let mut x = self.x + padding;
+        for item in &mut self.items {
+            item.button.x = x;
+            item.button.y = y;
+            item.button.h = inner_h;
+            x += item.button.w + gap;
+        }
+    }
+
+    /// 命中哪个按钮（后加入的在上层，倒序命中）。
+    pub fn hit_button(&self, x: f32, y: f32) -> Option<usize> {
+        self.items
+            .iter()
+            .rposition(|item| item.button.hit_test(x, y))
+    }
+
+    pub fn button_id(&self, index: usize) -> Option<&str> {
+        self.items.get(index).map(|item| item.id.as_str())
+    }
+
+    /// 设置整排按钮的悬停/按下态（事件层调用）。
+    pub fn set_states(&mut self, hovered: Option<usize>, pressed: Option<usize>) {
+        for (i, item) in self.items.iter_mut().enumerate() {
+            item.button.state = if pressed == Some(i) {
+                ButtonState::Pressed
+            } else if hovered == Some(i) {
+                ButtonState::Hovered
+            } else {
+                ButtonState::Normal
+            };
+        }
+    }
+}
+
+impl Widget for Toolbar {
+    fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem) {
+        c.fill_rounded_rect(self.x, self.y, self.w, self.h, self.radius, self.bg);
+        for item in &self.items {
+            item.button.paint(c, ts);
+        }
+    }
+
+    fn hit_test(&self, x: f32, y: f32) -> bool {
+        (x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h)
+            || self.hit_button(x, y).is_some()
+    }
+}
+
 /// 文字标注。
-pub struct TextMark { pub content: String, pub x: f32, pub y: f32, pub color: Rgba }
+pub struct TextMark {
+    pub content: String,
+    pub x: f32,
+    pub y: f32,
+    pub color: Rgba,
+}
 impl Widget for TextMark {
     fn paint(&self, c: &mut Canvas2D, ts: &dyn TextSystem) {
         c.draw_text(ts, &self.content, self.x, self.y, 20.0, self.color);
     }
-    fn hit_test(&self, _x: f32, _y: f32) -> bool { false }
+    fn hit_test(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -74,16 +253,28 @@ mod tests {
 
     impl MockBackend {
         fn new(w: u32, h: u32) -> Self {
-            Self { w, h, data: vec![0; (w * h * 4) as usize] }
+            Self {
+                w,
+                h,
+                data: vec![0; (w * h * 4) as usize],
+            }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     impl CanvasBackend for MockBackend {
-        fn new(w: u32, h: u32) -> Option<Self> { Some(Self::new(w, h)) }
-        fn from_bgra(_buf: &[u8], _w: u32, _h: u32) -> Option<Self> { None }
-        fn width(&self) -> u32 { self.w }
-        fn height(&self) -> u32 { self.h }
+        fn new(w: u32, h: u32) -> Option<Self> {
+            Some(Self::new(w, h))
+        }
+        fn from_bgra(_buf: &[u8], _w: u32, _h: u32) -> Option<Self> {
+            None
+        }
+        fn width(&self) -> u32 {
+            self.w
+        }
+        fn height(&self) -> u32 {
+            self.h
+        }
 
         fn clear(&mut self, c: Rgba) {
             let [r, g, b, a] = c.premultiply_u8();
@@ -107,8 +298,16 @@ mod tests {
             }
         }
 
-        fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                       c: Rgba, width: f32, _dashed: bool) {
+        fn stroke_rect(
+            &mut self,
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+            c: Rgba,
+            width: f32,
+            _dashed: bool,
+        ) {
             let t = width.max(1.0);
             self.fill_rect(x, y, w, t, c);
             self.fill_rect(x, y + h - t, w, t, c);
@@ -116,29 +315,60 @@ mod tests {
             self.fill_rect(x + w - t, y, t, h, c);
         }
 
-        fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                             _radius: f32, c: Rgba) {
+        fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, _radius: f32, c: Rgba) {
             self.fill_rect(x, y, w, h, c);
         }
 
-        fn draw_text(&mut self, _ts: &dyn TextSystem, _s: &str, _x: f32, _y: f32,
-                     _size: f32, _color: Rgba) {}
+        fn draw_text(
+            &mut self,
+            _ts: &dyn TextSystem,
+            _s: &str,
+            _x: f32,
+            _y: f32,
+            _size: f32,
+            _color: Rgba,
+        ) {
+        }
 
         fn blur_region(&mut self, _x: u32, _y: u32, _w: u32, _h: u32, _radius: u32) {}
         fn mosaic_region(&mut self, _x: u32, _y: u32, _w: u32, _h: u32, _block: u32) {}
 
-        fn rgba_bytes(&self) -> &[u8] { &self.data }
-        fn supports(&self, _cap: Capability) -> bool { false }
+        fn rgba_bytes(&self) -> &[u8] {
+            &self.data
+        }
+        fn supports(&self, _cap: Capability) -> bool {
+            false
+        }
     }
 
     fn canvas(w: u32, h: u32) -> Canvas2D {
         Canvas2D::from_backend(Box::new(MockBackend::new(w, h)))
     }
 
+    fn toolbar() -> Toolbar {
+        let mut t = Toolbar::new(
+            10.0,
+            10.0,
+            260.0,
+            44.0,
+            10.0,
+            Rgba::new(0x2a, 0x2a, 0x2a, 255),
+        );
+        t = t
+            .with_button("rect", "矩形", 60.0)
+            .with_button("arrow", "箭头", 60.0)
+            .with_button("text", "文字", 60.0);
+        t.layout_row(6.0, 6.0);
+        t
+    }
+
     #[test]
     fn overlay_paints_and_never_hits() {
         let mut c = canvas(8, 8);
-        Overlay { color: Rgba::new(0, 0, 0, 128) }.paint(&mut c, &NoopText);
+        Overlay {
+            color: Rgba::new(0, 0, 0, 128),
+        }
+        .paint(&mut c, &NoopText);
         let b = c.rgba_bytes();
         assert_eq!(&b[..4], &[0, 0, 0, 128], "Overlay 必须整屏填色");
         assert!(!Overlay { color: Rgba::BLACK }.hit_test(1.0, 1.0));
@@ -147,8 +377,12 @@ mod tests {
     #[test]
     fn selection_rect_hit_test_inside_and_outside() {
         let w = SelectionRect {
-            x: 10.0, y: 20.0, w: 40.0, h: 30.0,
-            border: Rgba::WHITE, dashed: false,
+            x: 10.0,
+            y: 20.0,
+            w: 40.0,
+            h: 30.0,
+            border: Rgba::WHITE,
+            dashed: false,
         };
         assert!(w.hit_test(10.0, 20.0), "左上角命中");
         assert!(w.hit_test(50.0, 50.0), "右下角命中");
@@ -161,8 +395,12 @@ mod tests {
         for dashed in [false, true] {
             let mut c = canvas(80, 60);
             let w = SelectionRect {
-                x: 10.0, y: 10.0, w: 50.0, h: 30.0,
-                border: Rgba::new(0x33, 0x99, 0xff, 255), dashed,
+                x: 10.0,
+                y: 10.0,
+                w: 50.0,
+                h: 30.0,
+                border: Rgba::new(0x33, 0x99, 0xff, 255),
+                dashed,
             };
             w.paint(&mut c, &NoopText);
             let b = c.rgba_bytes();
@@ -175,11 +413,7 @@ mod tests {
     #[test]
     fn button_paints_bg_and_hit_tests() {
         let mut c = canvas(100, 40);
-        let b = Button {
-            label: "保存".into(),
-            x: 10.0, y: 10.0, w: 80.0, h: 20.0,
-            bg: Rgba::new(0x2d, 0x2d, 0x2d, 255), fg: Rgba::WHITE, radius: 6.0,
-        };
+        let b = Button::new("保存", 10.0, 10.0, 80.0, 20.0);
         b.paint(&mut c, &NoopText);
         let alpha = c.rgba_bytes()[((15 * 100) + 15) * 4 + 3];
         assert_eq!(alpha, 255, "按钮背景必须画出来");
@@ -188,10 +422,65 @@ mod tests {
     }
 
     #[test]
+    fn button_states_change_color() {
+        let base = Rgba::new(100, 100, 100, 255);
+        let mut c = canvas(40, 20);
+        let mut b = Button::new("x", 0.0, 0.0, 40.0, 20.0);
+        b.bg = base;
+
+        b.state = ButtonState::Normal;
+        b.paint(&mut c, &NoopText);
+        let normal = c.rgba_bytes()[0];
+
+        let mut c = canvas(40, 20);
+        b.state = ButtonState::Hovered;
+        b.paint(&mut c, &NoopText);
+        let hover = c.rgba_bytes()[0];
+
+        let mut c = canvas(40, 20);
+        b.state = ButtonState::Pressed;
+        b.paint(&mut c, &NoopText);
+        let pressed = c.rgba_bytes()[0];
+
+        assert!(hover > normal, "悬停态应更亮：{normal} → {hover}");
+        assert!(pressed < normal, "按下态应更暗：{normal} → {pressed}");
+    }
+
+    #[test]
+    fn toolbar_layout_row_places_buttons() {
+        let t = toolbar();
+        assert_eq!(t.items.len(), 3);
+        // padding = 6, gap = 6, 宽 60
+        assert_eq!(t.items[0].button.x, 16.0);
+        assert_eq!(t.items[1].button.x, 82.0);
+        assert_eq!(t.items[2].button.x, 148.0);
+        assert_eq!(t.items[0].button.y, 16.0);
+        assert_eq!(t.items[0].button.h, 32.0);
+    }
+
+    #[test]
+    fn toolbar_hit_button_and_paint() {
+        let t = toolbar();
+        assert_eq!(t.hit_button(20.0, 20.0), Some(0));
+        assert_eq!(t.hit_button(90.0, 20.0), Some(1));
+        assert_eq!(t.hit_button(250.0, 20.0), None, "按钮右侧空白不应命中");
+        assert!(Widget::hit_test(&t, 12.0, 12.0), "工具栏背景也应命中");
+
+        let mut c = canvas(300, 60);
+        t.paint(&mut c, &NoopText);
+        assert_eq!(c.rgba_bytes().len(), 300 * 60 * 4);
+    }
+
+    #[test]
     fn text_mark_paint_does_not_panic_with_noop_text() {
         let mut c = canvas(32, 32);
-        TextMark { content: "中文".into(), x: 4.0, y: 4.0, color: Rgba::WHITE }
-            .paint(&mut c, &NoopText);
+        TextMark {
+            content: "中文".into(),
+            x: 4.0,
+            y: 4.0,
+            color: Rgba::WHITE,
+        }
+        .paint(&mut c, &NoopText);
         assert_eq!(c.rgba_bytes().len(), 32 * 32 * 4);
     }
 }

@@ -57,8 +57,12 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia
 }
 
 impl TinySkiaBackend {
-    pub fn pixmap(&self) -> &tiny_skia::Pixmap { &self.pixmap }
-    pub fn pixmap_mut(&mut self) -> &mut tiny_skia::Pixmap { &mut self.pixmap }
+    pub fn pixmap(&self) -> &tiny_skia::Pixmap {
+        &self.pixmap
+    }
+    pub fn pixmap_mut(&mut self) -> &mut tiny_skia::Pixmap {
+        &mut self.pixmap
+    }
 }
 
 impl CanvasBackend for TinySkiaBackend {
@@ -76,31 +80,42 @@ impl CanvasBackend for TinySkiaBackend {
         Some(Self { pixmap })
     }
 
-    fn width(&self) -> u32 { self.pixmap.width() }
-    fn height(&self) -> u32 { self.pixmap.height() }
+    fn width(&self) -> u32 {
+        self.pixmap.width()
+    }
+    fn height(&self) -> u32 {
+        self.pixmap.height()
+    }
 
     fn clear(&mut self, c: Rgba) {
         self.pixmap.fill(color::to_paint_color(c));
     }
 
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
-        if w <= 0.0 || h <= 0.0 { return; }
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(color::to_paint_color(c));
         paint.anti_alias = true;
         let rect = tiny_skia::Rect::from_xywh(x, y, w, h);
         if let Some(r) = rect {
-            self.pixmap.fill_rect(r, &paint, tiny_skia::Transform::identity(), None);
+            self.pixmap
+                .fill_rect(r, &paint, tiny_skia::Transform::identity(), None);
         }
     }
 
-    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                   c: Rgba, width: f32, dashed: bool) {
-        if w <= 0.0 || h <= 0.0 || width <= 0.0 { return; }
+    fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba, width: f32, dashed: bool) {
+        if w <= 0.0 || h <= 0.0 || width <= 0.0 {
+            return;
+        }
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(color::to_paint_color(c));
         paint.anti_alias = true;
-        let mut stroke = tiny_skia::Stroke { width, ..Default::default() };
+        let mut stroke = tiny_skia::Stroke {
+            width,
+            ..Default::default()
+        };
         if dashed {
             // ★ 字段名按 tiny-skia 0.12 为 `dash`（旧版名 stroke_dash）；
             //   StrokeDash::new 返回 Option，需先判空。
@@ -109,29 +124,43 @@ impl CanvasBackend for TinySkiaBackend {
         let rect = tiny_skia::Rect::from_xywh(x, y, w, h);
         if let Some(r) = rect {
             let path = tiny_skia::PathBuilder::from_rect(r);
-            self.pixmap.stroke_path(&path, &paint, &stroke,
-                                    tiny_skia::Transform::identity(), None);
+            self.pixmap.stroke_path(
+                &path,
+                &paint,
+                &stroke,
+                tiny_skia::Transform::identity(),
+                None,
+            );
         }
     }
 
-    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                         radius: f32, c: Rgba) {
-        if w <= 0.0 || h <= 0.0 { return; }
+    fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
         let r = radius.clamp(0.0, w.min(h) / 2.0);
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(color::to_paint_color(c));
         paint.anti_alias = true;
         if let Some(path) = rounded_rect_path(x, y, w, h, r) {
-            self.pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding,
-                                  tiny_skia::Transform::identity(), None);
+            self.pixmap.fill_path(
+                &path,
+                &paint,
+                tiny_skia::FillRule::Winding,
+                tiny_skia::Transform::identity(),
+                None,
+            );
         }
     }
 
-    fn draw_text(&mut self, ts: &dyn TextSystem,
-                 s: &str, x: f32, y: f32, size: f32, color: Rgba) {
-        if s.is_empty() { return; }
+    fn draw_text(&mut self, ts: &dyn TextSystem, s: &str, x: f32, y: f32, size: f32, color: Rgba) {
+        if s.is_empty() {
+            return;
+        }
         let (tw, th) = ts.measure(s, size);
-        if tw <= 0.0 || th <= 0.0 { return; }
+        if tw <= 0.0 || th <= 0.0 {
+            return;
+        }
         let w = self.pixmap.width();
         let h = self.pixmap.height();
         // TextSystem 的契约是「画进整张预乘 RGBA 缓冲」，这里给一张同尺寸画布，
@@ -144,7 +173,9 @@ impl CanvasBackend for TinySkiaBackend {
         let (src, _) = scratch.as_chunks::<4>();
         for (d, s) in dst.iter_mut().zip(src) {
             let sa = s[3] as u32;
-            if sa == 0 { continue; }
+            if sa == 0 {
+                continue;
+            }
             let inv = 255 - sa;
             let over = |sc: u8, dc: u8| -> u8 {
                 ((sc as u32 * 255 + dc as u32 * inv + 127) / 255).min(255) as u8
@@ -166,10 +197,14 @@ impl CanvasBackend for TinySkiaBackend {
         let _ = (x, y, w, h, block);
     }
 
-    fn rgba_bytes(&self) -> &[u8] { self.pixmap.data() }
+    fn rgba_bytes(&self) -> &[u8] {
+        self.pixmap.data()
+    }
 }
 
 impl TinySkiaBackend {
     /// 供 `yuanhuishan-runtime` 之外的平台层直接取 Pixmap（可选便捷方法，不属于 trait）。
-    pub fn into_pixmap(self) -> tiny_skia::Pixmap { self.pixmap }
+    pub fn into_pixmap(self) -> tiny_skia::Pixmap {
+        self.pixmap
+    }
 }

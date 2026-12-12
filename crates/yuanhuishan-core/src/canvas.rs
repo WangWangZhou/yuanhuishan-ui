@@ -21,27 +21,47 @@ impl Canvas2D {
         Self { backend }
     }
 
-    pub fn width(&self) -> u32 { self.backend.width() }
-    pub fn height(&self) -> u32 { self.backend.height() }
+    pub fn width(&self) -> u32 {
+        self.backend.width()
+    }
+    pub fn height(&self) -> u32 {
+        self.backend.height()
+    }
 
-    pub fn clear(&mut self, c: Rgba) { self.backend.clear(c); }
+    pub fn clear(&mut self, c: Rgba) {
+        self.backend.clear(c);
+    }
 
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
         self.backend.fill_rect(x, y, w, h, c);
     }
 
-    pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                       c: Rgba, width: f32, dashed: bool) {
+    pub fn stroke_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        c: Rgba,
+        width: f32,
+        dashed: bool,
+    ) {
         self.backend.stroke_rect(x, y, w, h, c, width, dashed);
     }
 
-    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32,
-                             radius: f32, c: Rgba) {
+    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba) {
         self.backend.fill_rounded_rect(x, y, w, h, radius, c);
     }
 
-    pub fn draw_text(&mut self, ts: &dyn TextSystem,
-                     s: &str, x: f32, y: f32, size: f32, color: Rgba) {
+    pub fn draw_text(
+        &mut self,
+        ts: &dyn TextSystem,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Rgba,
+    ) {
         self.backend.draw_text(ts, s, x, y, size, color);
     }
 
@@ -60,9 +80,13 @@ impl Canvas2D {
     }
 
     /// 上屏用：预乘 RGBA、stride = width*4、原点左上。
-    pub fn rgba_bytes(&self) -> &[u8] { self.backend.rgba_bytes() }
+    pub fn rgba_bytes(&self) -> &[u8] {
+        self.backend.rgba_bytes()
+    }
 
-    pub fn supports(&self, cap: Capability) -> bool { self.backend.supports(cap) }
+    pub fn supports(&self, cap: Capability) -> bool {
+        self.backend.supports(cap)
+    }
 
     pub fn replay(&mut self, ops: &[DrawOp], ts: &dyn TextSystem) {
         self.backend.replay(ops, ts);

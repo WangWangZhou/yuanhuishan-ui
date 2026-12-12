@@ -20,7 +20,7 @@
 //!   语法支持，再在「不破坏 core 零依赖」的前提下换实现。
 
 use crate::color::Rgba;
-use crate::widget::{Button, Overlay, SelectionRect, TextMark, Widget};
+use crate::widget::{Button, ButtonState, Overlay, SelectionRect, TextMark, Widget};
 
 /// 组件白名单：与 Puck 的 config.components 由同一份 components.json 生成（开发文档 §8.3 纪律 3）。
 /// 这里手工列出，实际项目应由 build.rs 从 components.json 生成，杜绝“前端能拖、后端不认”。
@@ -127,13 +127,21 @@ pub fn parse_yhs(src: &str) -> Result<UISchema, SchemaError> {
                 .get("type")
                 .and_then(json::Json::as_str)
                 .ok_or_else(|| SchemaError::UnknownWidget("<missing>".into()))?;
-            let kind = WidgetKind::parse(ty).ok_or_else(|| SchemaError::UnknownWidget(ty.into()))?;
-            let id = item.get("id").and_then(json::Json::as_str).map(|s| s.to_string());
+            let kind =
+                WidgetKind::parse(ty).ok_or_else(|| SchemaError::UnknownWidget(ty.into()))?;
+            let id = item
+                .get("id")
+                .and_then(json::Json::as_str)
+                .map(|s| s.to_string());
             let props = parse_props(item.get("props"));
             content.push(Node { kind, id, props });
         }
     }
-    Ok(UISchema { version, root_props, content })
+    Ok(UISchema {
+        version,
+        root_props,
+        content,
+    })
 }
 
 fn parse_props(p: Option<&json::Json>) -> Props {
@@ -187,14 +195,18 @@ impl SchemaCompiler {
         for node in &schema.content {
             let w: Box<dyn Widget> = match node.kind {
                 WidgetKind::Overlay => Box::new(Overlay {
-                    color: node.props.color("background", Rgba::new(0x1e, 0x1e, 0x1e, 0xff)),
+                    color: node
+                        .props
+                        .color("background", Rgba::new(0x1e, 0x1e, 0x1e, 0xff)),
                 }),
                 WidgetKind::SelectionRect => Box::new(SelectionRect {
                     x: node.props.num("x", 0.0),
                     y: node.props.num("y", 0.0),
                     w: node.props.num("w", 0.0),
                     h: node.props.num("h", 0.0),
-                    border: node.props.color("borderColor", Rgba::new(0x33, 0x99, 0xff, 0xff)),
+                    border: node
+                        .props
+                        .color("borderColor", Rgba::new(0x33, 0x99, 0xff, 0xff)),
                     dashed: matches!(node.props.get("dashed"), Some(PropValue::Bool(true))),
                 }),
                 WidgetKind::Button => Box::new(Button {
@@ -206,6 +218,7 @@ impl SchemaCompiler {
                     bg: node.props.color("bg", Rgba::new(0x2d, 0x2d, 0x2d, 0xff)),
                     fg: node.props.color("fg", Rgba::new(0xff, 0xff, 0xff, 0xff)),
                     radius: node.props.num("radius", 6.0),
+                    state: ButtonState::Normal,
                 }),
                 WidgetKind::TextMark => Box::new(TextMark {
                     content: node.props.string("content", ""),
@@ -269,7 +282,10 @@ mod json {
     }
 
     pub fn parse(src: &str) -> Result<Json, String> {
-        let mut p = Parser { b: src.as_bytes(), i: 0 };
+        let mut p = Parser {
+            b: src.as_bytes(),
+            i: 0,
+        };
         p.skip_ws();
         let v = p.value()?;
         p.skip_ws();
@@ -302,7 +318,10 @@ mod json {
 
         fn value(&mut self) -> Result<Json, String> {
             self.skip_ws();
-            let c = *self.b.get(self.i).ok_or_else(|| "输入意外结束".to_string())?;
+            let c = *self
+                .b
+                .get(self.i)
+                .ok_or_else(|| "输入意外结束".to_string())?;
             match c {
                 b'{' => self.object(),
                 b'[' => self.array(),
@@ -377,7 +396,10 @@ mod json {
             self.eat(b'"')?;
             let mut out = String::new();
             loop {
-                let c = *self.b.get(self.i).ok_or_else(|| "字符串未闭合".to_string())?;
+                let c = *self
+                    .b
+                    .get(self.i)
+                    .ok_or_else(|| "字符串未闭合".to_string())?;
                 self.i += 1;
                 match c {
                     b'"' => return Ok(out),
@@ -423,7 +445,8 @@ mod json {
                                     let v = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
                                     char::from_u32(v).ok_or_else(|| "代理对非法".to_string())?
                                 } else {
-                                    char::from_u32(code).ok_or_else(|| "\\u 码点非法".to_string())?
+                                    char::from_u32(code)
+                                        .ok_or_else(|| "\\u 码点非法".to_string())?
                                 };
                                 out.push(ch);
                             }
@@ -505,7 +528,10 @@ mod tests {
     #[test]
     fn bad_version_rejected() {
         let src = r#"{ "version": 99, "content": [] }"#;
-        assert!(matches!(parse_yhs(src), Err(SchemaError::UnsupportedVersion(99))));
+        assert!(matches!(
+            parse_yhs(src),
+            Err(SchemaError::UnsupportedVersion(99))
+        ));
     }
 
     #[test]

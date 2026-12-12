@@ -44,8 +44,8 @@ fn drive(machine: &mut SelectionMachine, events: &[yuanhuishan_core::event::Poin
 #[test]
 fn mouse_messages_drive_selection_machine() {
     let _guard = serial();
-    let mut window = Win32Window::new_hidden("yuanhuishan-test-mouse", 200, 150)
-        .expect("创建隐藏窗口失败");
+    let mut window =
+        Win32Window::new_hidden("yuanhuishan-test-mouse", 200, 150).expect("创建隐藏窗口失败");
     let hwnd = window.hwnd();
 
     post(hwnd, WM_LBUTTONDOWN, packed(10, 10));
@@ -74,8 +74,8 @@ fn mouse_messages_drive_selection_machine() {
 #[test]
 fn escape_cancels_drag() {
     let _guard = serial();
-    let mut window = Win32Window::new_hidden("yuanhuishan-test-esc", 200, 150)
-        .expect("创建隐藏窗口失败");
+    let mut window =
+        Win32Window::new_hidden("yuanhuishan-test-esc", 200, 150).expect("创建隐藏窗口失败");
     let hwnd = window.hwnd();
 
     post(hwnd, WM_LBUTTONDOWN, packed(10, 10));
