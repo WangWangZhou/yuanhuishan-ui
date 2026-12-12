@@ -238,6 +238,154 @@ impl Widget for TextMark {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 标注图元（W5 / D23）：矩形框、圆形、箭头。全部只描边，不填充。
+// ---------------------------------------------------------------------------
+
+/// 标注默认色（截图工具红）。
+pub const MARK_COLOR: Rgba = Rgba::new(0xff, 0x3b, 0x30, 255);
+/// 标注默认线宽。
+pub const MARK_WIDTH: f32 = 3.0;
+
+/// 矩形标注框。
+#[derive(Debug, Clone)]
+pub struct RectMark {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub color: Rgba,
+    pub width: f32,
+}
+
+impl RectMark {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            color: MARK_COLOR,
+            width: MARK_WIDTH,
+        }
+    }
+}
+
+impl Widget for RectMark {
+    fn paint(&self, c: &mut Canvas2D, _ts: &dyn TextSystem) {
+        c.stroke_rect(
+            self.x, self.y, self.w, self.h, self.color, self.width, false,
+        );
+    }
+
+    fn hit_test(&self, x: f32, y: f32) -> bool {
+        let pad = self.width / 2.0;
+        x >= self.x - pad
+            && x <= self.x + self.w + pad
+            && y >= self.y - pad
+            && y <= self.y + self.h + pad
+    }
+}
+
+/// 圆形标注（只描边）。
+#[derive(Debug, Clone)]
+pub struct CircleMark {
+    pub cx: f32,
+    pub cy: f32,
+    pub radius: f32,
+    pub color: Rgba,
+    pub width: f32,
+}
+
+impl CircleMark {
+    pub fn new(cx: f32, cy: f32, radius: f32) -> Self {
+        Self {
+            cx,
+            cy,
+            radius,
+            color: MARK_COLOR,
+            width: MARK_WIDTH,
+        }
+    }
+}
+
+impl Widget for CircleMark {
+    fn paint(&self, c: &mut Canvas2D, _ts: &dyn TextSystem) {
+        c.stroke_circle(self.cx, self.cy, self.radius, self.color, self.width);
+    }
+
+    fn hit_test(&self, x: f32, y: f32) -> bool {
+        let dx = x - self.cx;
+        let dy = y - self.cy;
+        let r = self.radius + self.width / 2.0;
+        dx * dx + dy * dy <= r * r
+    }
+}
+
+/// 箭头标注：一条主干 + 两条箭头边。
+#[derive(Debug, Clone)]
+pub struct ArrowMark {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+    pub color: Rgba,
+    pub width: f32,
+    /// 箭头边长（像素）；`new` 默认 14。
+    pub head: f32,
+}
+
+impl ArrowMark {
+    pub fn new(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+        Self {
+            x1,
+            y1,
+            x2,
+            y2,
+            color: MARK_COLOR,
+            width: MARK_WIDTH,
+            head: 14.0,
+        }
+    }
+}
+
+impl Widget for ArrowMark {
+    fn paint(&self, c: &mut Canvas2D, _ts: &dyn TextSystem) {
+        c.stroke_line(self.x1, self.y1, self.x2, self.y2, self.color, self.width);
+
+        let dx = self.x2 - self.x1;
+        let dy = self.y2 - self.y1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1.0 {
+            return;
+        }
+        let angle = dy.atan2(dx);
+        // 箭头两条边相对主干反向，左右各偏 24°。
+        let spread = 0.42_f32;
+        let head = self.head.max(self.width * 3.0);
+        for sign in [-1.0_f32, 1.0] {
+            let a = angle + std::f32::consts::PI + sign * spread;
+            c.stroke_line(
+                self.x2,
+                self.y2,
+                self.x2 + head * a.cos(),
+                self.y2 + head * a.sin(),
+                self.color,
+                self.width,
+            );
+        }
+    }
+
+    fn hit_test(&self, x: f32, y: f32) -> bool {
+        let head = self.head.max(self.width * 3.0);
+        let min_x = self.x1.min(self.x2) - head;
+        let max_x = self.x1.max(self.x2) + head;
+        let min_y = self.y1.min(self.y2) - head;
+        let max_y = self.y1.max(self.y2) + head;
+        x >= min_x && x <= max_x && y >= min_y && y <= max_y
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +461,24 @@ mod tests {
             self.fill_rect(x, y + h - t, w, t, c);
             self.fill_rect(x, y, t, h, c);
             self.fill_rect(x + w - t, y, t, h, c);
+        }
+
+        fn stroke_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, c: Rgba, width: f32) {
+            // 测试替身只画包围盒；真实后端画抗锯齿线。
+            let t = width.max(1.0);
+            let x = x1.min(x2);
+            let y = y1.min(y2);
+            let w = (x2 - x1).abs().max(t);
+            let h = (y2 - y1).abs().max(t);
+            self.fill_rect(x, y, w, h, c);
+        }
+
+        fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba, width: f32) {
+            let t = width.max(1.0);
+            self.fill_rect(cx - radius, cy - radius, radius * 2.0, t, c);
+            self.fill_rect(cx - radius, cy + radius - t, radius * 2.0, t, c);
+            self.fill_rect(cx - radius, cy - radius, t, radius * 2.0, c);
+            self.fill_rect(cx + radius - t, cy - radius, t, radius * 2.0, c);
         }
 
         fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, _radius: f32, c: Rgba) {
@@ -482,5 +648,51 @@ mod tests {
         }
         .paint(&mut c, &NoopText);
         assert_eq!(c.rgba_bytes().len(), 32 * 32 * 4);
+    }
+
+    fn alpha_at(c: &Canvas2D, x: u32, y: u32) -> u8 {
+        let w = c.width() as usize;
+        c.rgba_bytes()[((y as usize * w + x as usize) * 4) + 3]
+    }
+
+    #[test]
+    fn rect_mark_paints_border_and_hit_tests() {
+        let mut c = canvas(80, 60);
+        let m = RectMark::new(10.0, 10.0, 50.0, 30.0);
+        m.paint(&mut c, &NoopText);
+        assert!(alpha_at(&c, 10, 10) > 0, "左边框必须画出来");
+        assert!(alpha_at(&c, 40, 10) > 0, "上边框必须画出来");
+        assert_eq!(alpha_at(&c, 40, 25), 0, "矩形内部不应填充");
+        assert!(m.hit_test(10.0, 10.0));
+        assert!(m.hit_test(60.0, 40.0));
+        assert!(!m.hit_test(0.0, 0.0));
+    }
+
+    #[test]
+    fn circle_mark_paints_and_hits_inside_radius() {
+        let mut c = canvas(80, 60);
+        let m = CircleMark::new(40.0, 30.0, 20.0);
+        m.paint(&mut c, &NoopText);
+        assert!(alpha_at(&c, 40, 10) > 0, "圆上边缘必须画出来");
+        assert_eq!(alpha_at(&c, 40, 30), 0, "圆心不应填充");
+        assert!(m.hit_test(40.0, 30.0));
+        assert!(m.hit_test(59.0, 30.0));
+        assert!(!m.hit_test(70.0, 30.0));
+    }
+
+    #[test]
+    fn arrow_mark_paints_head_and_hit_tests() {
+        let mut c = canvas(200, 100);
+        let m = ArrowMark::new(20.0, 50.0, 160.0, 50.0);
+        m.paint(&mut c, &NoopText);
+        assert!(alpha_at(&c, 90, 50) > 0, "主干必须画出来");
+        assert!(alpha_at(&c, 150, 45) > 0, "箭头边应覆盖尖端左侧");
+        assert!(m.hit_test(160.0, 50.0));
+        assert!(m.hit_test(170.0, 55.0), "箭头头部区域应命中");
+        assert!(!m.hit_test(0.0, 0.0));
+
+        // 零长度箭头只画主干，不 panic。
+        let z = ArrowMark::new(10.0, 10.0, 10.0, 10.0);
+        z.paint(&mut c, &NoopText);
     }
 }

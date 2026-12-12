@@ -6,8 +6,9 @@
 // 实现 core 的稳定契约，参数形状必须与 trait 一致。
 #![allow(clippy::too_many_arguments)]
 
-use yuanhuishan_core::backend::CanvasBackend;
+use yuanhuishan_core::backend::{CanvasBackend, Capability};
 use yuanhuishan_core::color::{bgra_buf_to_premul_rgba, Rgba};
+use yuanhuishan_core::effect;
 use yuanhuishan_core::text::TextSystem;
 
 pub mod color {
@@ -153,6 +154,54 @@ impl CanvasBackend for TinySkiaBackend {
         }
     }
 
+    fn stroke_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, c: Rgba, width: f32) {
+        if width <= 0.0 || !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite()
+        {
+            return;
+        }
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color(color::to_paint_color(c));
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke {
+            width,
+            ..Default::default()
+        };
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(x1, y1);
+        pb.line_to(x2, y2);
+        if let Some(path) = pb.finish() {
+            self.pixmap.stroke_path(
+                &path,
+                &paint,
+                &stroke,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+    }
+
+    fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba, width: f32) {
+        if radius <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color(color::to_paint_color(c));
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke {
+            width,
+            ..Default::default()
+        };
+        if let Some(path) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
+            self.pixmap.stroke_path(
+                &path,
+                &paint,
+                &stroke,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+    }
+
     fn draw_text(&mut self, ts: &dyn TextSystem, s: &str, x: f32, y: f32, size: f32, color: Rgba) {
         if s.is_empty() {
             return;
@@ -188,17 +237,21 @@ impl CanvasBackend for TinySkiaBackend {
     }
 
     fn blur_region(&mut self, x: u32, y: u32, w: u32, h: u32, radius: u32) {
-        // TODO(N0/D14)：盒式模糊近似。当前走降级，不 panic。
-        let _ = (x, y, w, h, radius);
+        let (pw, ph) = (self.pixmap.width(), self.pixmap.height());
+        effect::blur_region(self.pixmap.data_mut(), pw, ph, x, y, w, h, radius);
     }
 
     fn mosaic_region(&mut self, x: u32, y: u32, w: u32, h: u32, block: u32) {
-        // TODO(N0/D14)：分块取值填充。当前走降级，不 panic。
-        let _ = (x, y, w, h, block);
+        let (pw, ph) = (self.pixmap.width(), self.pixmap.height());
+        effect::mosaic_region(self.pixmap.data_mut(), pw, ph, x, y, w, h, block);
     }
 
     fn rgba_bytes(&self) -> &[u8] {
         self.pixmap.data()
+    }
+
+    fn supports(&self, cap: Capability) -> bool {
+        matches!(cap, Capability::Blur | Capability::Mosaic)
     }
 }
 

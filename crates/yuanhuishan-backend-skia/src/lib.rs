@@ -12,6 +12,7 @@
 
 use yuanhuishan_core::backend::{BackendKind, CanvasBackend, Capability};
 use yuanhuishan_core::color::Rgba;
+use yuanhuishan_core::effect;
 use yuanhuishan_core::text::TextSystem;
 
 pub mod color {
@@ -43,7 +44,23 @@ impl SkiaBackend {
         self.cache.resize(row * self.surface.height() as usize, 0);
         let _ = self
             .surface
-            .read_pixels(&info, self.cache.as_mut_slice(), row);
+            .canvas()
+            .read_pixels(&info, self.cache.as_mut_slice(), row, (0, 0));
+    }
+
+    /// 把 `cache`（预乘 RGBA）写回 Surface。局部效果在 `cache` 上计算后调用。
+    fn write_cache(&mut self) {
+        let info = skia_safe::ImageInfo::new(
+            (self.surface.width() as i32, self.surface.height() as i32),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Premul,
+            None,
+        );
+        let row = self.surface.width() as usize * 4;
+        let _ = self
+            .surface
+            .canvas()
+            .write_pixels(&info, &self.cache, row, (0, 0));
     }
 }
 
@@ -64,14 +81,18 @@ impl CanvasBackend for SkiaBackend {
         }
         let mut me = Self::new(w, h)?;
         let mut rgba = vec![0u8; (w * h * 4) as usize];
-        yuanhuishan_core::color::bgra_buf_to_rgba(&mut rgba, &buf[..(w * h * 4) as usize]);
+        // Surface 是 premul：一次换序 + 预乘，避免半透明像素发亮。
+        yuanhuishan_core::color::bgra_buf_to_premul_rgba(&mut rgba, &buf[..(w * h * 4) as usize]);
         let info = skia_safe::ImageInfo::new(
             (w as i32, h as i32),
             skia_safe::ColorType::RGBA8888,
             skia_safe::AlphaType::Premul,
             None,
         );
-        let _ = me.surface.write_pixels(&info, &rgba, (w * 4) as usize);
+        let _ = me
+            .surface
+            .canvas()
+            .write_pixels(&info, &rgba, (w * 4) as usize, (0, 0));
         me.sync_cache();
         Some(me)
     }
@@ -119,6 +140,32 @@ impl CanvasBackend for SkiaBackend {
         self.sync_cache();
     }
 
+    fn stroke_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, c: Rgba, width: f32) {
+        if width <= 0.0 {
+            return;
+        }
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(c));
+        paint.set_anti_alias(true);
+        paint.set_style(skia_safe::PaintStyle::Stroke);
+        paint.set_stroke_width(width);
+        self.surface.canvas().draw_line((x1, y1), (x2, y2), &paint);
+        self.sync_cache();
+    }
+
+    fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba, width: f32) {
+        if radius <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let mut paint = skia_safe::Paint::default();
+        paint.set_color(color::to_color(c));
+        paint.set_anti_alias(true);
+        paint.set_style(skia_safe::PaintStyle::Stroke);
+        paint.set_stroke_width(width);
+        self.surface.canvas().draw_circle((cx, cy), radius, &paint);
+        self.sync_cache();
+    }
+
     fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba) {
         if w <= 0.0 || h <= 0.0 {
             return;
@@ -152,13 +199,15 @@ impl CanvasBackend for SkiaBackend {
     }
 
     fn blur_region(&mut self, x: u32, y: u32, w: u32, h: u32, radius: u32) {
-        // TODO(N0/D14)：ImageFilter::blur 实现。当前降级。
-        let _ = (x, y, w, h, radius);
+        let (pw, ph) = (self.surface.width() as u32, self.surface.height() as u32);
+        effect::blur_region(&mut self.cache, pw, ph, x, y, w, h, radius);
+        self.write_cache();
     }
 
     fn mosaic_region(&mut self, x: u32, y: u32, w: u32, h: u32, block: u32) {
-        // TODO(N0/D14)：ImageFilter 组合实现。当前降级。
-        let _ = (x, y, w, h, block);
+        let (pw, ph) = (self.surface.width() as u32, self.surface.height() as u32);
+        effect::mosaic_region(&mut self.cache, pw, ph, x, y, w, h, block);
+        self.write_cache();
     }
 
     fn rgba_bytes(&self) -> &[u8] {

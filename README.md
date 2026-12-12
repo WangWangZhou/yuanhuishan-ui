@@ -68,12 +68,12 @@ python tests/../scripts/test_dual_backend.py --skip-build  # 双后端比对
 
 ## 当前状态
 
-**W1 / M0 骨架、W2 / M1 选区、W3 / M2 文字、W4 / M3 交互已完成并通过本机验证**（Windows 11 + Rust 1.99）：
+**W1 / M0 骨架、W2 / M1 选区、W3 / M2 文字、W4 / M3 交互、W5 / M4 效果已完成并通过本机验证**（Windows 11 + Rust 1.99）：
 
 - 构建：`cargo build` 通过（默认只构建 tiny-skia，不拉 skia-safe 工具链）；
-- 测试：`cargo test` 全绿——core 43 项（含 1 个文档测试）、runtime 6 项、黄金图 8 项、win32 20 项；
+- 测试：`cargo test` 全绿——core 55 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 20 项；
 - `scripts/test_quick.py` 全绿，基线：`overlay_half`、`selection_solid`、`selection_dash`、
-  `rounded_rect`、`toolbar`、`text_mixed`（DPI 100/125/150）；
+  `rounded_rect`、`toolbar`、`blur`、`mosaic`、`annotations`、`text_mixed`（DPI 100/125/150）；
 - W1 上屏：`Win32Window::present` 一次 `StretchDIBits`；
   演示：`cargo run -p yuanhuishan-win32 --example overlay`；
 - W2 选区：`core::event::SelectionMachine`（空闲/拖拽/提交/取消）+ Win32 鼠标消息接入
@@ -87,6 +87,12 @@ python tests/../scripts/test_dual_backend.py --skip-build  # 双后端比对
   `WM_PAINT` / `WM_PRINT` 重放最近一帧，`PrintWindow`（客户区）抓回与 Pixmap 一致；
   进程级 Per-Monitor V2 DPI 感知 + `WM_DPICHANGED` 按建议矩形缩放；
   演示：`cargo run -p yuanhuishan-win32 --example toolbar`；
+- W5 效果：`core::effect` 三次盒式模糊（水平/垂直各 3 遍，仅处理目标区域）+
+  块均值马赛克；`RectMark` / `CircleMark` / `ArrowMark` 标注图元；
+  黄金图 `blur` / `mosaic` / `annotations`；
+  性能基线：`cargo bench -p yuanhuishan-backend-tiny-skia --bench canvas`，
+  数字见 `docs/性能基线.md`；
 - 几何工具：`Rect` / `Point` / 脏矩形合并 `merge_dirty`（纯逻辑单测）。
 
-待补（按计划文档任务号）：skia 后端（D46–D51）、`blur/mosaic`（W5）、彩色 emoji 与文字包围盒级性能优化。
+待补（按计划文档任务号）：skia 后端验收（D46–D51）、彩色 emoji、文字包围盒级性能优化、
+效果性能调优（D25 闸门按 5% 对比基线）。

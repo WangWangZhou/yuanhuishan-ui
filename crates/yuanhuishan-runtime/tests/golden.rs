@@ -22,11 +22,13 @@ use yuanhuishan_core::backend::{BackendKind, DrawOp};
 use yuanhuishan_core::canvas::Canvas2D;
 use yuanhuishan_core::color::Rgba;
 use yuanhuishan_core::text::{NoopText, TextSystem};
-use yuanhuishan_core::widget::{SelectionRect, Toolbar, Widget};
+use yuanhuishan_core::widget::{ArrowMark, CircleMark, RectMark, SelectionRect, Toolbar, Widget};
 use yuanhuishan_runtime::BackendRegistry;
 
 /// 几何图元阈值（测试文档：几何 SSIM ≥ 0.98）。
 const GEOMETRY_MIN_SIMILARITY: f64 = 0.98;
+/// 模糊 / 马赛克阈值（测试文档 §13.1：≥ 0.95）。
+const EFFECT_MIN_SIMILARITY: f64 = 0.95;
 /// 单通道容差：抗锯齿在当前机器上应是确定性的，留 2 防跨版本微小差异。
 const CHANNEL_TOLERANCE: u8 = 2;
 
@@ -76,6 +78,11 @@ fn similarity(actual: &[u8], expected: &[u8], tol: u8) -> f64 {
 ///
 /// 基线不存在（或 `UPDATE_BASELINE=1`）时写入首轮基线，不因缺基线造成假红。
 fn assert_golden(name: &str, rgba: &[u8], w: u32, h: u32) {
+    assert_golden_with(name, rgba, w, h, GEOMETRY_MIN_SIMILARITY);
+}
+
+/// 同 [`assert_golden`]，但可指定阈值（模糊/马赛克按 0.95）。
+fn assert_golden_with(name: &str, rgba: &[u8], w: u32, h: u32, min_sim: f64) {
     let out = out_dir().join(format!("{name}.png"));
     save_png(&out, rgba, w, h);
 
@@ -100,8 +107,8 @@ fn assert_golden(name: &str, rgba: &[u8], w: u32, h: u32) {
     );
     let sim = similarity(rgba, expected.data(), CHANNEL_TOLERANCE);
     assert!(
-        sim >= GEOMETRY_MIN_SIMILARITY,
-        "{name} 与基线相似度 {sim:.4} < {GEOMETRY_MIN_SIMILARITY}，\
+        sim >= min_sim,
+        "{name} 与基线相似度 {sim:.4} < {min_sim}，\
          实际图见 {}，diff 可用 tests/golden_check.py 生成",
         out.display()
     );
@@ -326,4 +333,116 @@ fn golden_toolbar() {
     );
 
     assert_golden("toolbar", &rgba, TOOLBAR_W, TOOLBAR_H);
+}
+
+// ---------------------------------------------------------------------------
+// W5 / M4：模糊 / 马赛克 / 标注（D21–D23）
+// ---------------------------------------------------------------------------
+
+const FX_W: u32 = 320;
+const FX_H: u32 = 200;
+
+/// 棋盘格：模糊/马赛克的效果最容易看出来。
+fn checker_scene() -> Canvas2D {
+    let mut canvas = canvas_of(FX_W, FX_H);
+    canvas.clear(Rgba::new(0x18, 0x18, 0x18, 255));
+    let cell = 16u32;
+    for by in (0..FX_H).step_by(cell as usize) {
+        for bx in (0..FX_W).step_by(cell as usize) {
+            let on = ((bx / cell) + (by / cell)).is_multiple_of(2);
+            let color = if on {
+                Rgba::new(0xff, 0x8a, 0x3d, 255)
+            } else {
+                Rgba::new(0x2d, 0x6c, 0xdf, 255)
+            };
+            canvas.fill_rect(bx as f32, by as f32, cell as f32, cell as f32, color);
+        }
+    }
+    canvas
+}
+
+/// 目标区域之外的像素必须逐字节不变（D21/D22 验收）。
+fn assert_outside_unchanged(
+    before: &[u8],
+    after: &[u8],
+    width: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) {
+    let height = before.len() as u32 / 4 / width;
+    for py in 0..height {
+        for px in 0..width {
+            let inside = px >= x && px < x + w && py >= y && py < y + h;
+            if inside {
+                continue;
+            }
+            assert_eq!(
+                pixel_at(before, width, px, py),
+                pixel_at(after, width, px, py),
+                "区域外像素 ({px},{py}) 被修改"
+            );
+        }
+    }
+}
+
+#[test]
+fn golden_blur() {
+    let mut canvas = checker_scene();
+    let before = canvas.rgba_bytes().to_vec();
+    canvas.blur_region(40, 30, 160, 100, 6);
+    let after = canvas.rgba_bytes().to_vec();
+
+    assert_outside_unchanged(&before, &after, FX_W, 40, 30, 160, 100);
+    assert_ne!(before, after, "模糊必须改变目标区域");
+    assert_golden_with("blur", &after, FX_W, FX_H, EFFECT_MIN_SIMILARITY);
+}
+
+#[test]
+fn golden_mosaic() {
+    let mut canvas = checker_scene();
+    let before = canvas.rgba_bytes().to_vec();
+    canvas.mosaic_region(120, 60, 180, 120, 12);
+    let after = canvas.rgba_bytes().to_vec();
+
+    assert_outside_unchanged(&before, &after, FX_W, 120, 60, 180, 120);
+    // 一个完整块内部必须均匀（块网格从区域左上角起算）。
+    let first = pixel_at(&after, FX_W, 132, 72);
+    for y in 72..84 {
+        for x in 132..144 {
+            assert_eq!(pixel_at(&after, FX_W, x, y), first, "马赛克块内应均匀");
+        }
+    }
+    assert_golden_with("mosaic", &after, FX_W, FX_H, EFFECT_MIN_SIMILARITY);
+}
+
+const AN_W: u32 = 320;
+const AN_H: u32 = 220;
+
+#[test]
+fn golden_annotations() {
+    let mut canvas = canvas_of(AN_W, AN_H);
+    canvas.clear(Rgba::new(0x14, 0x14, 0x14, 255));
+    canvas.fill_rect(30.0, 30.0, 120.0, 70.0, Rgba::new(0x2b, 0x2b, 0x2b, 255));
+
+    RectMark::new(30.0, 30.0, 120.0, 70.0).paint(&mut canvas, &NoopText);
+
+    let mut circle = CircleMark::new(220.0, 70.0, 45.0);
+    circle.color = Rgba::new(0x33, 0x99, 0xff, 255);
+    circle.width = 4.0;
+    circle.paint(&mut canvas, &NoopText);
+
+    let mut arrow = ArrowMark::new(30.0, 160.0, 260.0, 120.0);
+    arrow.color = Rgba::new(0xff, 0xcc, 0x33, 255);
+    arrow.width = 4.0;
+    arrow.head = 18.0;
+    arrow.paint(&mut canvas, &NoopText);
+
+    let rgba = canvas.rgba_bytes();
+    assert!(pixel_at(rgba, AN_W, 30, 30)[3] > 0, "矩形描边必须可见");
+    assert!(pixel_at(rgba, AN_W, 220, 25)[3] > 0, "圆形描边必须可见");
+    assert!(pixel_at(rgba, AN_W, 145, 140)[3] > 0, "箭头主干必须可见");
+
+    assert_golden("annotations", rgba, AN_W, AN_H);
 }

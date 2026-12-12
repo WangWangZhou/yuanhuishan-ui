@@ -53,6 +53,14 @@ impl Canvas2D {
         self.backend.fill_rounded_rect(x, y, w, h, radius, c);
     }
 
+    pub fn stroke_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, c: Rgba, width: f32) {
+        self.backend.stroke_line(x1, y1, x2, y2, c, width);
+    }
+
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba, width: f32) {
+        self.backend.stroke_circle(cx, cy, radius, c, width);
+    }
+
     pub fn draw_text(
         &mut self,
         ts: &dyn TextSystem,

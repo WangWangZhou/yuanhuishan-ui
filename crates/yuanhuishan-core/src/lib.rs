@@ -11,6 +11,7 @@
 //! - [`backend`]：`CanvasBackend` 契约、`BackendKind`、`DrawOp`、`Capability`
 //! - [`canvas`]：业务层唯一绘制入口 `Canvas2D`
 //! - [`color`]：`Rgba` 预乘/归一化/BGRA 换序的纯数学
+//! - [`effect`]：三次盒式模糊与块均值马赛克（只处理目标区域）
 //! - [`event`]：选区拖拽状态机（平台无关）
 //! - [`geom`]：点/矩形/脏矩形合并
 //! - [`platform`]：`PlatformWindow` 上屏契约
@@ -22,6 +23,7 @@
 pub mod backend;
 pub mod canvas;
 pub mod color;
+pub mod effect;
 pub mod event;
 pub mod geom;
 pub mod hot_reload;
@@ -34,9 +36,13 @@ pub mod widget;
 pub use backend::{BackendKind, CanvasBackend, Capability, DrawOp};
 pub use canvas::Canvas2D;
 pub use color::Rgba;
+pub use effect::{blur_region, mosaic_region};
 pub use event::{MouseButton, PointerEvent, SelectionMachine, SelectionUpdate};
 pub use geom::{merge_dirty, Point, Rect};
 pub use platform::{PlatformWindow, PresentError};
 pub use text::TextSystem;
 pub use ui::Ui;
-pub use widget::{Button, ButtonState, SelectionRect, Toolbar, Widget, WidgetId};
+pub use widget::{
+    ArrowMark, Button, ButtonState, CircleMark, RectMark, SelectionRect, TextMark, Toolbar, Widget,
+    WidgetId,
+};

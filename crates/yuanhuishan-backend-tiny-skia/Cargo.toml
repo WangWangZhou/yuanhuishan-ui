@@ -8,3 +8,11 @@ description = "后端 A：tiny-skia（CPU，默认，截图主路径）。唯一
 [dependencies]
 yuanhuishan-core = { path = "../yuanhuishan-core" }
 tiny-skia = { workspace = true }
+
+[dev-dependencies]
+# D24：性能闸门。关掉默认图表/并行特性，避免为基准引入 plotters/rayon。
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "canvas"
+harness = false

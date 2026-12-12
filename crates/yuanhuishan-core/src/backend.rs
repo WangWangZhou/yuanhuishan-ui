@@ -86,6 +86,23 @@ pub enum DrawOp {
         width: f32,
         dashed: bool,
     },
+    /// 直线（标注箭头由三条 `Line` 组成）。
+    Line {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        color: Rgba,
+        width: f32,
+    },
+    /// 圆形描边（标注）。
+    Circle {
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        color: Rgba,
+        width: f32,
+    },
     RoundedRect {
         x: f32,
         y: f32,
@@ -137,6 +154,8 @@ pub trait CanvasBackend: Send {
     fn clear(&mut self, c: Rgba);
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba);
     fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba, width: f32, dashed: bool);
+    fn stroke_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, c: Rgba, width: f32);
+    fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Rgba, width: f32);
     fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Rgba);
     /// 文字由后端内部完成：tiny-skia 走注入的 `TextSystem`(DirectWrite)，
     /// skia 走自带 textlayout（此时忽略 `_ts`）。业务层无感。
@@ -169,6 +188,21 @@ pub trait CanvasBackend: Send {
                     width,
                     dashed,
                 } => self.stroke_rect(*x, *y, *w, *h, *color, *width, *dashed),
+                DrawOp::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    color,
+                    width,
+                } => self.stroke_line(*x1, *y1, *x2, *y2, *color, *width),
+                DrawOp::Circle {
+                    cx,
+                    cy,
+                    radius,
+                    color,
+                    width,
+                } => self.stroke_circle(*cx, *cy, *radius, *color, *width),
                 DrawOp::RoundedRect {
                     x,
                     y,
