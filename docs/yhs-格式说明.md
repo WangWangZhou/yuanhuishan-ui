@@ -76,4 +76,18 @@ assert_eq!(a, b);
 - 只解析 JSON 子集；不支持注释、尾逗号。
 - `property` 绑定、`callback`、`state`、布局容器是规格演进方向，v1 尚未实现。
 - 组件白名单目前手工维护；接设计器后应由 `components.json` 生成，保证前后端单一来源。
-- 校验入口（`yuanhuishan check`）在 W7/D33 落地；当前由 `parse_yhs` + 单元测试守门。
+- 校验入口 `yuanhuishan check` 已落地（W7/D33），错误会给出 `文件:行:列`；
+  类型错误与重复 id 也能定位到具体行。
+
+## 6. CLI 工具链（W7）
+
+```bash
+yuanhuishan new demo                 # 生成 default 模板项目
+yuanhuishan new todo-demo --template todo
+yuanhuishan check ui/main.yhs        # 白名单 / 版本 / id 唯一性，失败给行号
+yuanhuishan add Button --file ui/main.yhs
+```
+
+`yuanhuishan add` 读取仓库根目录的 `components.json`（同样是一份 Schema v1 文档），
+只允许追加白名单组件，并自动生成唯一 `id`（如 `button-1`）。生成后的项目内置
+`ui/main.yhs`、`src/main.rs`、`tests/ui.rs` 与 `scripts/test_quick.py`，可脱离仓库独立构建。

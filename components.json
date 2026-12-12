@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "content": [
+    {
+      "type": "Button",
+      "id": "Button",
+      "props": {
+        "label": "按钮",
+        "x": 24,
+        "y": 24,
+        "width": 104,
+        "height": 32,
+        "radius": 6
+      }
+    },
+    {
+      "type": "TextMark",
+      "id": "TextMark",
+      "props": { "content": "文本", "x": 24, "y": 24, "color": "#ffffffff" }
+    },
+    {
+      "type": "Rect",
+      "id": "Rect",
+      "props": {
+        "x": 24,
+        "y": 24,
+        "w": 160,
+        "h": 96,
+        "color": "#3399ffff",
+        "strokeWidth": 3
+      }
+    },
+    {
+      "type": "Circle",
+      "id": "Circle",
+      "props": {
+        "cx": 120,
+        "cy": 120,
+        "radius": 48,
+        "color": "#ffcc33ff",
+        "strokeWidth": 3
+      }
+    },
+    {
+      "type": "Arrow",
+      "id": "Arrow",
+      "props": {
+        "x1": 24,
+        "y1": 200,
+        "x2": 200,
+        "y2": 140,
+        "color": "#ff3b30ff",
+        "strokeWidth": 4,
+        "head": 16
+      }
+    },
+    {
+      "type": "SelectionRect",
+      "id": "SelectionRect",
+      "props": {
+        "x": 24,
+        "y": 24,
+        "w": 200,
+        "h": 120,
+        "borderColor": "#3399ffff",
+        "dashed": false
+      }
+    },
+    {
+      "type": "Toolbar",
+      "id": "Toolbar",
+      "props": {
+        "x": 24,
+        "y": 24,
+        "items": ["rect", "arrow", "text"],
+        "itemWidth": 88,
+        "height": 56
+      }
+    },
+    {
+      "type": "Overlay",
+      "id": "Overlay",
+      "props": { "background": "#00000088" }
+    }
+  ]
+}

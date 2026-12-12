@@ -1,0 +1,15 @@
+[package]
+name = "{{PROJECT_NAME}}"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# 由 `yuanhuishan new` 生成时替换为当前仓库绝对路径，保证离线可构建。
+yuanhuishan-core = { path = "{{YHS_ROOT}}/crates/yuanhuishan-core" }
+yuanhuishan-runtime = { path = "{{YHS_ROOT}}/crates/yuanhuishan-runtime" }
+yuanhuishan-win32 = { path = "{{YHS_ROOT}}/crates/yuanhuishan-win32" }
+
+# 生成目录可能位于任意父目录下（包括 yuanhuishan 仓库内部），
+# 空 [workspace] 明确表示“独立项目”，避免被上层 workspace 吞掉。
+[workspace]

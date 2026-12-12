@@ -1014,6 +1014,9 @@ dependencies = [
 [[package]]
 name = "yuanhuishan-cli"
 version = "0.1.0"
+dependencies = [
+ "yuanhuishan-core",
+]
 
 [[package]]
 name = "yuanhuishan-core"

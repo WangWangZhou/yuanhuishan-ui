@@ -37,7 +37,11 @@ scripts/
   test_dual_backend.py   双后端双跑一致性（SSIM）
   test_e2e.py            本机多屏 DPI 矩阵 + 沙盒冒烟编排
   sandbox_launch.py      生成 / 启动 Windows Sandbox 配置
+  cli_smoke.py           CLI 端到端：生成 default/todo 项目并 build/test
 sandbox/yuanhuishan.wsb.template  干净环境冒烟模板
+templates/default/                new 默认模板（可独立 cargo run）
+templates/todo/                   Todo 模板
+components.json                   `yuanhuishan add` 的组件白名单片段
 tests/fixtures/mybutton.yhs       .yhs 界面文件示例
 tests/fixtures/all_widgets.yhs    全组件白名单示例
 ```
@@ -68,9 +72,22 @@ python scripts/test_quick.py                 # 日常：单测 + 黄金图 + 边
 python scripts/test_quick.py --update-baseline  # 首次生成基线
 python scripts/test_e2e.py                   # 本机多屏 DPI 矩阵（无 VDD 时按实际显示器）
 python scripts/sandbox_launch.py --launch    # Windows Sandbox 干净环境冒烟（需启用沙盒）
+python scripts/cli_smoke.py                  # CLI：生成 default/todo 项目并 build/test
 cargo bench -p yuanhuishan-backend-tiny-skia --bench canvas  # 性能基线
 python scripts/test_dual_backend.py --skip-build             # 双后端比对（需 skia）
 ```
+
+### CLI 起项目
+
+```bash
+cargo run -p yuanhuishan-cli -- new demo            # 生成 ./demo（default 模板）
+cargo run -p yuanhuishan-cli -- new todo-demo --template todo
+cd demo && cargo run                                # 直接运行
+cargo run -p yuanhuishan-cli -- check ui/main.yhs   # 白名单 / 版本 / id 唯一性，错误带行号
+cargo run -p yuanhuishan-cli -- add Button --file ui/main.yhs
+```
+
+模板内自带 `scripts/test_quick.py`，生成后的项目可独立 `cargo test` / `cargo build`。
 
 最小 `.yhs` → 渲染链路见 [docs/yhs-格式说明.md](docs/yhs-格式说明.md)：
 
@@ -102,10 +119,10 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
 
 ## 当前状态
 
-**W1 / M0 骨架、W2 / M1 选区、W3 / M2 文字、W4 / M3 交互、W5 / M4 效果、W6 / M5 发布已完成并通过本机验证**（Windows 11 + Rust 1.99）：
+**W1–W7 已完成并通过本机验证**（Windows 11 + Rust 1.99）：
 
 - 构建：`cargo build` 通过（默认只构建 tiny-skia，不拉 skia-safe 工具链）；
-- 测试：`cargo test` 全绿——core 59 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 21 项；
+- 测试：`cargo test` 全绿——core 59 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 21 项、CLI 18 项；
 - `scripts/test_quick.py` 全绿，基线：`overlay_half`、`selection_solid`、`selection_dash`、
   `rounded_rect`、`toolbar`、`blur`、`mosaic`、`annotations`、`text_mixed`（DPI 100/125/150）；
 - W1 上屏：`Win32Window::present` 一次 `StretchDIBits`；
@@ -130,7 +147,11 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
   `scripts/test_e2e.py` 枚举本机显示器并按实际 DPI 矩阵跑多屏测试（本机 100% + 150% 两屏）；
   Windows Sandbox `.wsb` 模板 + LogonCommand 冒烟脚本；
   `.yhs` 格式说明与发布放行清单见 `docs/`；
+- W7 CLI：`yuanhuishan new`（default / todo 两套内嵌模板，生成即可 `cargo run`）、
+  `check`（白名单 / 版本 / id 唯一性，JSON 语法与类型错误带行列号）、
+  `add`（从 `components.json` 追加白名单组件）；`scripts/cli_smoke.py` 端到端验证；
 - 几何工具：`Rect` / `Point` / 脏矩形合并 `merge_dirty`（纯逻辑单测）。
 
-待补（按计划文档任务号）：skia 后端验收（D46–D51）、VDD 下 125/200% 矩阵、沙盒冒烟提权实跑、
-彩色 emoji、文字包围盒级性能优化、效果性能调优（D25 闸门按 5% 对比基线）。
+待补（按计划文档任务号）：W8 HMR（D36–D40：watcher / diff / apply / dev）、
+W9 状态保留（D41–D45）、skia 后端验收（D46–D51）、VDD 下 125/200% 矩阵、
+沙盒冒烟提权实跑、彩色 emoji、文字包围盒级性能优化、效果性能调优。

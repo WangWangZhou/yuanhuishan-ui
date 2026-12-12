@@ -2,3 +2,15 @@
 name = "yuanhuishan-cli"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+description = "yuanhuishan 命令行：new / check / add（W7），dev / reload 在 W8"
+
+# 命令行可执行文件名固定为 `yuanhuishan`（包名带 -cli 后缀，避免与未来库 crate 冲突）。
+[[bin]]
+name = "yuanhuishan"
+path = "src/main.rs"
+
+# 刻意保持零依赖：参数解析手写，模板用 include_str! 编译进二进制，
+# 这样 `cargo install --path crates/yuanhuishan-cli` 后不依赖仓库相对路径。
+[dependencies]
+yuanhuishan-core = { path = "../yuanhuishan-core" }
