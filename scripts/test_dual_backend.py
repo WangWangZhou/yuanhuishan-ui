@@ -18,6 +18,11 @@ from __future__ import annotations
 import argparse, os, subprocess, sys, json
 from pathlib import Path
 
+# Windows CI 的 stdout 默认是 cp1252，打印中文会 UnicodeEncodeError。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8")
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "golden"
 DIFF = ROOT / "target" / "diff"

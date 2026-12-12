@@ -37,4 +37,3 @@ tiny-skia = "0.12"
 # skia-safe 的默认 feature 不含 textlayout；结构体写法避免子 crate 覆盖 default-features 的告警。
 # binary-cache：优先下载官方预编译二进制，避免本机/CI 装 LLVM + Ninja + Python 全链。
 skia-safe = { version = "0.158", default-features = false, features = ["binary-cache", "pdf"] }
-thiserror = "2"

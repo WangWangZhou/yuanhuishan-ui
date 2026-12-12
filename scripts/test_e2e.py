@@ -19,6 +19,11 @@ import subprocess
 import sys
 from ctypes import wintypes
 
+# Windows CI 的 stdout 默认是 cp1252，打印中文会 UnicodeEncodeError。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_TEST = [
     "cargo",

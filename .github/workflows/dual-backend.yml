@@ -20,6 +20,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Windows runner 默认 cp1252；脚本会打印中文，强制 Python 走 UTF-8。
+  PYTHONUTF8: "1"
 
 permissions:
   contents: read

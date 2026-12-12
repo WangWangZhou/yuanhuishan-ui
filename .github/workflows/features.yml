@@ -40,17 +40,19 @@ jobs:
         with:
           tool: cargo-hack
       # 不含 dev-deps 的 powerset check：验证每个 feature 组合能独立编译。
+      # 注意：cargo-hack --no-dev-deps 会临时改写 Cargo.toml，Cargo 会要求更新
+      # Cargo.lock；此处不能带 --locked，否则两者冲突。
       - name: cargo hack check --feature-powerset (no dev-deps, depth 2)
         run: >-
           cargo hack check -p yuanhuishan-runtime
           --feature-powerset --depth 2 --no-dev-deps
-          --exclude-features backend-skia --locked
+          --exclude-features backend-skia
       # 含 dev-deps：让 tests/benches 也能在每个 feature 下编译。
       - name: cargo hack check --each-feature (all-targets, with dev-deps)
         run: >-
           cargo hack check -p yuanhuishan-runtime
           --each-feature --all-targets
-          --exclude-features backend-skia --locked
+          --exclude-features backend-skia
 
   # ---------- 关键组合显式点名（可读性 + 快速定位）----------
   named-combos:
