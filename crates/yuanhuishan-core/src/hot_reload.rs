@@ -29,6 +29,7 @@ fn prop_to_string(v: &PropValue) -> String {
         PropValue::Num(n) => n.to_string(),
         PropValue::Bool(b) => b.to_string(),
         PropValue::Color(c) => format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a),
+        PropValue::List(items) => format!("[{}]", items.join(",")),
     }
 }
 

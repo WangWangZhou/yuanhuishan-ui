@@ -1,0 +1,20 @@
+<Configuration>
+  <!--
+    Windows Sandbox 干净环境冒烟（D28）。
+    {{REPO}} 由 scripts/sandbox_launch.py 替换成本机仓库绝对路径；
+    沙盒内仓库固定挂载到 C:\yuanhuishan。
+  -->
+  <Networking>Default</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>{{REPO}}</HostFolder>
+      <SandboxFolder>C:\yuanhuishan</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell -NoProfile -ExecutionPolicy Bypass -File C:\yuanhuishan\scripts\sandbox_smoke.ps1</Command>
+  </LogonCommand>
+  <MemoryInMB>8192</MemoryInMB>
+  <ClipboardRedirection>Disabled</ClipboardRedirection>
+</Configuration>

@@ -20,7 +20,10 @@
 //!   语法支持，再在「不破坏 core 零依赖」的前提下换实现。
 
 use crate::color::Rgba;
-use crate::widget::{Button, ButtonState, Overlay, SelectionRect, TextMark, Widget};
+use crate::widget::{
+    ArrowMark, Button, ButtonState, CircleMark, Overlay, RectMark, SelectionRect, TextMark,
+    Toolbar, Widget, MARK_COLOR, MARK_WIDTH,
+};
 
 /// 组件白名单：与 Puck 的 config.components 由同一份 components.json 生成（开发文档 §8.3 纪律 3）。
 /// 这里手工列出，实际项目应由 build.rs 从 components.json 生成，杜绝“前端能拖、后端不认”。
@@ -30,6 +33,10 @@ pub enum WidgetKind {
     SelectionRect,
     Button,
     TextMark,
+    Toolbar,
+    Rect,
+    Circle,
+    Arrow,
 }
 
 impl WidgetKind {
@@ -39,17 +46,36 @@ impl WidgetKind {
             "SelectionRect" => Some(Self::SelectionRect),
             "Button" => Some(Self::Button),
             "TextMark" => Some(Self::TextMark),
+            "Toolbar" => Some(Self::Toolbar),
+            "Rect" => Some(Self::Rect),
+            "Circle" => Some(Self::Circle),
+            "Arrow" => Some(Self::Arrow),
             _ => None,
+        }
+    }
+
+    /// 写回 `.yhs` 时的规范名称（round-trip 必须稳定）。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overlay => "Overlay",
+            Self::SelectionRect => "SelectionRect",
+            Self::Button => "Button",
+            Self::TextMark => "TextMark",
+            Self::Toolbar => "Toolbar",
+            Self::Rect => "Rect",
+            Self::Circle => "Circle",
+            Self::Arrow => "Arrow",
         }
     }
 }
 
-/// 解析错误：缺字段 / 未知 type / 版本不符都要显式报错（`测试文档` §2）。
-#[derive(Debug)]
+/// 解析错误：缺字段 / 未知 type / 版本不符 / id 重复都要显式报错（`测试文档` §2）。
+#[derive(Debug, PartialEq)]
 pub enum SchemaError {
     UnsupportedVersion(u32),
     UnknownWidget(String),
     InvalidColor(String),
+    DuplicateId(String),
     JsonSyntax(String),
 }
 
@@ -72,6 +98,8 @@ pub enum PropValue {
     Num(f32),
     Bool(bool),
     Color(Rgba),
+    /// 字符串数组（Toolbar 的 `items` 等）。
+    List(Vec<String>),
 }
 
 impl Props {
@@ -88,6 +116,12 @@ impl Props {
         match self.values.get(k) {
             Some(PropValue::Str(v)) => v.clone(),
             _ => default.to_string(),
+        }
+    }
+    pub fn strings(&self, k: &str) -> Vec<String> {
+        match self.values.get(k) {
+            Some(PropValue::List(v)) => v.clone(),
+            _ => Vec::new(),
         }
     }
     pub fn color(&self, k: &str, default: Rgba) -> Rgba {
@@ -137,6 +171,17 @@ pub fn parse_yhs(src: &str) -> Result<UISchema, SchemaError> {
             content.push(Node { kind, id, props });
         }
     }
+
+    // id 唯一性：HMR 状态回填按稳定 id 索引，重复 id 必须显式拒绝。
+    let mut seen = std::collections::HashSet::new();
+    for node in &content {
+        if let Some(id) = &node.id {
+            if !seen.insert(id.as_str()) {
+                return Err(SchemaError::DuplicateId(id.clone()));
+            }
+        }
+    }
+
     Ok(UISchema {
         version,
         root_props,
@@ -160,6 +205,17 @@ fn parse_props(p: Option<&json::Json>) -> Props {
                 }
                 json::Json::Num(n) => PropValue::Num(*n as f32),
                 json::Json::Bool(b) => PropValue::Bool(*b),
+                json::Json::Array(items) => {
+                    // 当前只支持字符串数组（Toolbar items）；其它数组留给后续 Schema 版本。
+                    let list: Option<Vec<String>> = items
+                        .iter()
+                        .map(|v| v.as_str().map(str::to_string))
+                        .collect();
+                    match list {
+                        Some(v) => PropValue::List(v),
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             out.values.insert(k.clone(), pv);
@@ -226,6 +282,63 @@ impl SchemaCompiler {
                     y: node.props.num("y", 0.0),
                     color: node.props.color("color", Rgba::new(0xff, 0xff, 0xff, 0xff)),
                 }),
+                WidgetKind::Toolbar => {
+                    let items = node.props.strings("items");
+                    let padding = node.props.num("padding", 8.0);
+                    let gap = node.props.num("gap", 8.0);
+                    let item_w = node.props.num("itemWidth", 96.0);
+                    let h = node.props.num("height", 64.0);
+                    let natural_w = 2.0 * padding
+                        + items.len() as f32 * item_w
+                        + items.len().saturating_sub(1) as f32 * gap;
+                    let w = node.props.num("width", natural_w.max(1.0));
+                    let mut toolbar = Toolbar::new(
+                        node.props.num("x", 0.0),
+                        node.props.num("y", 0.0),
+                        w,
+                        h,
+                        node.props.num("radius", 12.0),
+                        node.props.color("bg", Rgba::new(0x2a, 0x2a, 0x2a, 0xff)),
+                    );
+                    for id in items {
+                        toolbar = toolbar.with_button(id.clone(), id, item_w);
+                    }
+                    toolbar.layout_row(padding, gap);
+                    Box::new(toolbar)
+                }
+                WidgetKind::Rect => {
+                    let mut mark = RectMark::new(
+                        node.props.num("x", 0.0),
+                        node.props.num("y", 0.0),
+                        node.props.num("w", 0.0),
+                        node.props.num("h", 0.0),
+                    );
+                    mark.color = node.props.color("color", MARK_COLOR);
+                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                    Box::new(mark)
+                }
+                WidgetKind::Circle => {
+                    let mut mark = CircleMark::new(
+                        node.props.num("cx", 0.0),
+                        node.props.num("cy", 0.0),
+                        node.props.num("radius", 40.0),
+                    );
+                    mark.color = node.props.color("color", MARK_COLOR);
+                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                    Box::new(mark)
+                }
+                WidgetKind::Arrow => {
+                    let mut mark = ArrowMark::new(
+                        node.props.num("x1", 0.0),
+                        node.props.num("y1", 0.0),
+                        node.props.num("x2", 0.0),
+                        node.props.num("y2", 0.0),
+                    );
+                    mark.color = node.props.color("color", MARK_COLOR);
+                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                    mark.head = node.props.num("head", 14.0);
+                    Box::new(mark)
+                }
             };
             out.push(w);
         }
@@ -233,8 +346,99 @@ impl SchemaCompiler {
     }
 }
 
-/// 够用就好 JSON 子集解析器（对象/数组/字符串/数字/布尔/null）。
+/// 把 `UISchema` 写回 `.yhs` 文本。
 ///
+/// round-trip 契约：`parse_yhs(&to_yhs(&s))? == s`。
+/// 属性按 key 排序输出，保证同一份 schema 每次写出的字节一致（便于 HMR diff）。
+pub fn to_yhs(schema: &UISchema) -> String {
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str(&format!("  \"version\": {},\n", schema.version));
+    out.push_str("  \"root\": { \"props\": ");
+    out.push_str(&props_json(&schema.root_props));
+    out.push_str(" },\n");
+
+    if schema.content.is_empty() {
+        out.push_str("  \"content\": []\n}\n");
+        return out;
+    }
+
+    out.push_str("  \"content\": [\n");
+    for (i, node) in schema.content.iter().enumerate() {
+        out.push_str("    { \"type\": ");
+        out.push_str(&json_string(node.kind.as_str()));
+        if let Some(id) = &node.id {
+            out.push_str(", \"id\": ");
+            out.push_str(&json_string(id));
+        }
+        out.push_str(", \"props\": ");
+        out.push_str(&props_json(&node.props));
+        out.push_str(" }");
+        if i + 1 < schema.content.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
+fn props_json(props: &Props) -> String {
+    let mut keys: Vec<&String> = props.values.keys().collect();
+    keys.sort();
+    let entries: Vec<String> = keys
+        .into_iter()
+        .map(|k| format!("{}: {}", json_string(k), prop_json(&props.values[k])))
+        .collect();
+    format!("{{{}}}", entries.join(", "))
+}
+
+fn prop_json(v: &PropValue) -> String {
+    match v {
+        PropValue::Str(s) => json_string(s),
+        PropValue::Num(n) => num_json(*n),
+        PropValue::Bool(b) => b.to_string(),
+        PropValue::Color(c) => {
+            json_string(&format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a))
+        }
+        PropValue::List(items) => {
+            let values: Vec<String> = items.iter().map(|s| json_string(s)).collect();
+            format!("[{}]", values.join(", "))
+        }
+    }
+}
+
+fn num_json(v: f32) -> String {
+    if v == 0.0 {
+        // 同时吃掉 -0.0
+        return "0".to_string();
+    }
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// 够用就好 JSON 子集解析器（对象/数组/字符串/数字/布尔/null）。///
 /// 为什么不用 serde_json：core 必须零依赖（红线）。`.yhs` 的语法由本文件
 /// 单点定义，等 W6 需要更完整语法时再评估是否外移解析器。
 mod json {
@@ -507,7 +711,7 @@ mod tests {
 
     #[test]
     fn parse_mybutton_yhs() {
-        let src = include_str!("../tests/fixtures/mybutton.yhs");
+        let src = include_str!("../../../tests/fixtures/mybutton.yhs");
         let schema = parse_yhs(src).expect("parse ok");
         assert_eq!(schema.version, 1);
         let tree = SchemaCompiler::compile(&schema).expect("compile ok");
@@ -516,6 +720,68 @@ mod tests {
             schema.content[0].props.string("label", ""),
             "保存",
             "中文字符串必须原样保留"
+        );
+    }
+
+    #[test]
+    fn round_trip_mybutton() {
+        let src = include_str!("../../../tests/fixtures/mybutton.yhs");
+        let first = parse_yhs(src).expect("parse ok");
+        let written = to_yhs(&first);
+        let second = parse_yhs(&written).expect("reparse ok");
+        assert_eq!(first, second, "round-trip 必须语义一致");
+        // 写出是确定性的（同一 schema 两次输出相同）。
+        assert_eq!(written, to_yhs(&second));
+    }
+
+    #[test]
+    fn round_trip_all_widget_kinds() {
+        let src = include_str!("../../../tests/fixtures/all_widgets.yhs");
+        let first = parse_yhs(src).expect("parse ok");
+        assert_eq!(first.content.len(), 8);
+
+        let written = to_yhs(&first);
+        let second = parse_yhs(&written).expect("reparse ok");
+        assert_eq!(first, second, "所有白名单控件的 round-trip 必须一致");
+
+        let tree = SchemaCompiler::compile(&second).expect("compile ok");
+        assert_eq!(tree.len(), 8, "每个节点都应编出 Widget");
+        assert_eq!(
+            first.content[2].props.strings("items"),
+            vec!["rect", "arrow", "text"],
+            "Toolbar items 必须解析成字符串数组"
+        );
+    }
+
+    #[test]
+    fn all_widget_kinds_have_stable_names() {
+        for (name, kind) in [
+            ("Overlay", WidgetKind::Overlay),
+            ("SelectionRect", WidgetKind::SelectionRect),
+            ("Toolbar", WidgetKind::Toolbar),
+            ("Button", WidgetKind::Button),
+            ("TextMark", WidgetKind::TextMark),
+            ("Rect", WidgetKind::Rect),
+            ("Circle", WidgetKind::Circle),
+            ("Arrow", WidgetKind::Arrow),
+        ] {
+            assert_eq!(WidgetKind::parse(name), Some(kind));
+            assert_eq!(kind.as_str(), name);
+        }
+    }
+
+    #[test]
+    fn duplicate_ids_rejected() {
+        let src = r#"{
+            "version": 1,
+            "content": [
+                { "type": "Button", "id": "x" },
+                { "type": "Button", "id": "x" }
+            ]
+        }"#;
+        assert_eq!(
+            parse_yhs(src).unwrap_err(),
+            SchemaError::DuplicateId("x".into())
         );
     }
 
