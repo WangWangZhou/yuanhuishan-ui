@@ -1,6 +1,5 @@
 [workspace]
 resolver = "2"
-exclude = ["examples/dual_backend"]  # 独立 feature 矩阵，单独构建
 members = [
   "crates/yuanhuishan-core",    # 纯逻辑，零依赖：不引 windows-rs / tiny-skia / skia-safe / 任何后端
   "crates/yuanhuishan-runtime", # ★ 后端装配层：BackendRegistry，唯一允许同时依赖所有后端
@@ -15,8 +14,27 @@ members = [
   "crates/yuanhuishan-ffi",     # N4 C ABI（语言绑定唯一基座）
   "crates/yuanhuishan-cli",     # N3 yuanhuishan new/check/add/dev/reload
   "crates/yuanhuishan-designer",# M6 Puck 设计器宿主（WebView2）
+  "examples/dual_backend",      # M9 双后端示例（不进 default-members）
+]
+# 默认构建排除 skia 后端：日常 `cargo build` 不编译 skia-safe。
+# 需要后端 B 时显式 `cargo build -p yuanhuishan-runtime --features backend-skia`。
+default-members = [
+  "crates/yuanhuishan-core",
+  "crates/yuanhuishan-runtime",
+  "crates/yuanhuishan-backend-tiny-skia",
+  "crates/yuanhuishan-win32",
+  "crates/yuanhuishan-macos",
+  "crates/yuanhuishan-linux",
+  "crates/yuanhuishan-wasm",
+  "crates/yuanhuishan-mobile",
+  "crates/yuanhuishan-embedded",
+  "crates/yuanhuishan-ffi",
+  "crates/yuanhuishan-cli",
+  "crates/yuanhuishan-designer",
 ]
 [workspace.dependencies]
 tiny-skia = "0.12"
-skia-safe = "0.158"
+# skia-safe 的默认 feature 不含 textlayout；结构体写法避免子 crate 覆盖 default-features 的告警。
+# binary-cache：优先下载官方预编译二进制，避免本机/CI 装 LLVM + Ninja + Python 全链。
+skia-safe = { version = "0.158", default-features = false, features = ["binary-cache", "pdf"] }
 thiserror = "2"

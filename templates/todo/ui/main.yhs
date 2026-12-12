@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "root": { "props": { "background": "#0f1720ff" } },
+  "content": [
+    {
+      "type": "Overlay",
+      "id": "bg",
+      "props": { "background": "#0f1720ff" }
+    },
+    {
+      "type": "TextMark",
+      "id": "title",
+      "props": { "content": "Todo", "x": 32, "y": 28, "color": "#ffffffff" }
+    },
+    {
+      "type": "TextMark",
+      "id": "item1",
+      "props": { "content": "[x] 写 .yhs 界面", "x": 32, "y": 88, "color": "#7dd3fcff" }
+    },
+    {
+      "type": "TextMark",
+      "id": "item2",
+      "props": { "content": "[ ] 跑 cargo test", "x": 32, "y": 124, "color": "#e5e7ebff" }
+    },
+    {
+      "type": "TextMark",
+      "id": "item3",
+      "props": { "content": "[ ] 打包发布", "x": 32, "y": 160, "color": "#e5e7ebff" }
+    },
+    {
+      "type": "Button",
+      "id": "add",
+      "props": {
+        "label": "添加",
+        "x": 32,
+        "y": 220,
+        "width": 96,
+        "height": 32,
+        "radius": 6
+      }
+    },
+    {
+      "type": "Button",
+      "id": "clear",
+      "props": {
+        "label": "清除已完成",
+        "x": 144,
+        "y": 220,
+        "width": 140,
+        "height": 32,
+        "radius": 6,
+        "bg": "#3a3a3aff"
+      }
+    }
+  ]
+}

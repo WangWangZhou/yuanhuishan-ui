@@ -1,9 +1,18 @@
 //! yuanhuishan-win32 —— N0 唯一平台实现（DirectWrite + Win32 + GDI）。
 //!
-//! 现状：骨架。text_win.rs 提供 DirectWrite 的 `TextSystem` 实现；
-//! `PlatformWindow` / `ScreenCapture` 与 StretchDIBits 上屏链路待 N0/D3-D4 补齐。
+//! 现状（W1 / M0）：
+//! - [`window_win::Win32Window`]：Win32 窗口 + 一次 `StretchDIBits` 上屏；
+//! - [`text_win::DirectWriteText`]：DirectWrite 的 `TextSystem` 实现骨架（W3/D12–D13 补齐）。
+//!
+//! 平台 trait 定义在 `yuanhuishan-core::platform`，本 crate 只做 Windows 实现。
 
+#[cfg(windows)]
 pub mod text_win;
+#[cfg(windows)]
+pub mod window_win;
 
-/// 占位标记：上屏链路未实装。
-pub const PLACEHOLDER: &str = "yuanhuishan-win32 present() 待 N0/D4 实装";
+#[cfg(windows)]
+pub use window_win::Win32Window;
+
+/// 占位标记：抓屏链路（ScreenCapture）尚未实装，属 N0 后续任务。
+pub const CAPTURE_PLACEHOLDER: &str = "yuanhuishan-win32 ScreenCapture 待 N0 后续任务实装";

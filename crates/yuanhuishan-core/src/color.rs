@@ -43,20 +43,33 @@ impl Rgba {
     #[inline]
     pub fn premultiply_f32(self) -> [f32; 4] {
         let a = self.a as f32 / 255.0;
-        [self.r as f32 / 255.0 * a,
-         self.g as f32 / 255.0 * a,
-         self.b as f32 / 255.0 * a,
-         a]
+        [
+            self.r as f32 / 255.0 * a,
+            self.g as f32 / 255.0 * a,
+            self.b as f32 / 255.0 * a,
+            a,
+        ]
     }
 
     /// 只归一化到 0..=1，**不做预乘**。
     /// 供后端把 Rgba 交给会自行预乘的 API（如 tiny-skia `Paint` / `Color`）使用。
     #[inline]
     pub fn normalized(self) -> [f32; 4] {
-        [self.r as f32 / 255.0,
-         self.g as f32 / 255.0,
-         self.b as f32 / 255.0,
-         self.a as f32 / 255.0]
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
+    }
+
+    /// 按比例缩放 RGB（alpha 不变）。用于 hover/pressed 等状态色。
+    ///
+    /// 结果四舍五入并夹在 0..=255，保证黄金图确定性。
+    #[inline]
+    pub fn scaled(self, factor: f32) -> Self {
+        let f = |c: u8| -> u8 { ((c as f32 * factor).round().clamp(0.0, 255.0)) as u8 };
+        Self::new(f(self.r), f(self.g), f(self.b), self.a)
     }
 
     /// BGRA -> RGBA 单像素换序（抓屏缓冲是 BGRA）。
@@ -71,11 +84,46 @@ impl Rgba {
 /// 约定：抓屏拿到 BGRA 后只换一次序进后端像素缓冲，上屏/编码都复用这一份。
 pub fn bgra_buf_to_rgba(dst: &mut [u8], src: &[u8]) {
     debug_assert_eq!(dst.len(), src.len());
-    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
         d[0] = s[2]; // R <- BGRA 里的 R
         d[1] = s[1]; // G
         d[2] = s[0]; // B
         d[3] = s[3]; // A
+    }
+}
+
+/// 抓屏 BGRA → **预乘** RGBA：换序的同时做预乘。
+///
+/// 为什么必须预乘：`rgba_bytes()` 的契约是预乘 RGBA，后端像素缓冲也是预乘的。
+/// 桌面抓屏通常 A=255（预乘等于不乘），但换成带 alpha 的缓冲时若不预乘，
+/// 后端混合会得到偏亮/偏色的结果。A=255 时本函数等价于纯换序。
+pub fn bgra_buf_to_premul_rgba(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len());
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
+        let a = s[3];
+        let mul = |c: u8| -> u8 { ((c as u16 * a as u16 + 127) / 255) as u8 };
+        d[0] = mul(s[2]);
+        d[1] = mul(s[1]);
+        d[2] = mul(s[0]);
+        d[3] = a;
+    }
+}
+
+/// 预乘 RGBA → Windows DIB 的 BGRA（上屏前一次换序）。
+/// 只换通道顺序，不动 alpha——DIB 数据本身就是预乘的。
+pub fn rgba_buf_to_bgra(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len());
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = s[3];
     }
 }
 
@@ -86,17 +134,26 @@ mod tests {
     /// 计划文档 D2 验收：alpha = 0/128/255 三档边界精确断言。
     #[test]
     fn premul_alpha_boundaries_exact_bytes() {
-        assert_eq!(Rgba::new(255, 255, 255, 0).premultiply_u8(),   [0, 0, 0, 0]);
-        assert_eq!(Rgba::new(255, 255, 255, 255).premultiply_u8(), [255, 255, 255, 255]);
-        assert_eq!(Rgba::new(255, 0, 0, 128).premultiply_u8(),     [128, 0, 0, 128]);
+        assert_eq!(Rgba::new(255, 255, 255, 0).premultiply_u8(), [0, 0, 0, 0]);
+        assert_eq!(
+            Rgba::new(255, 255, 255, 255).premultiply_u8(),
+            [255, 255, 255, 255]
+        );
+        assert_eq!(Rgba::new(255, 0, 0, 128).premultiply_u8(), [128, 0, 0, 128]);
     }
 
     /// ★ 防回归：旧实现双预乘会把彩色半透明压暗。这个用例在旧版下会失败。
     /// 黑色遮罩 (0,0,0,128) 因 rgb=0 掩盖不了问题，所以必须用彩色。
     #[test]
     fn premul_color_semitransparent_not_darkened() {
-        assert_eq!(Rgba::new(255, 102, 0, 200).premultiply_u8(), [200, 80, 0, 200]);
-        assert_eq!(Rgba::new(200, 100, 50, 128).premultiply_u8(), [100, 50, 25, 128]);
+        assert_eq!(
+            Rgba::new(255, 102, 0, 200).premultiply_u8(),
+            [200, 80, 0, 200]
+        );
+        assert_eq!(
+            Rgba::new(200, 100, 50, 128).premultiply_u8(),
+            [100, 50, 25, 128]
+        );
     }
 
     /// normalized 不预乘：交给会自行预乘的 Paint，避免 alpha²。
@@ -107,8 +164,31 @@ mod tests {
     }
 
     #[test]
+    fn scaled_clamps_and_keeps_alpha() {
+        assert_eq!(
+            Rgba::new(100, 50, 0, 128).scaled(1.0),
+            Rgba::new(100, 50, 0, 128)
+        );
+        assert_eq!(
+            Rgba::new(100, 50, 0, 128).scaled(2.0),
+            Rgba::new(200, 100, 0, 128)
+        );
+        assert_eq!(
+            Rgba::new(200, 100, 10, 255).scaled(2.0),
+            Rgba::new(255, 200, 20, 255)
+        );
+        assert_eq!(
+            Rgba::new(100, 50, 0, 255).scaled(0.5),
+            Rgba::new(50, 25, 0, 255)
+        );
+    }
+
+    #[test]
     fn bgra_swap() {
-        assert_eq!(Rgba::bgra_to_rgba([0x10, 0x20, 0x30, 0xFF]), [0x30, 0x20, 0x10, 0xFF]);
+        assert_eq!(
+            Rgba::bgra_to_rgba([0x10, 0x20, 0x30, 0xFF]),
+            [0x30, 0x20, 0x10, 0xFF]
+        );
     }
 
     #[test]
@@ -117,5 +197,32 @@ mod tests {
         let mut dst = [0u8; 4];
         bgra_buf_to_rgba(&mut dst, &src);
         assert_eq!(dst, [0x30, 0x20, 0x10, 0xFF]);
+    }
+
+    /// D4 验收：抓屏 BGRA -> 预乘 RGBA。A=255 时等价纯换序；半透明必须预乘。
+    #[test]
+    fn bgra_buf_to_premul_rgba_exact() {
+        // (B,G,R,A) = (0x00, 0x66, 0xff, 0xff) -> 不透明，纯换序
+        let src = [0x00u8, 0x66, 0xff, 0xff];
+        let mut dst = [0u8; 4];
+        bgra_buf_to_premul_rgba(&mut dst, &src);
+        assert_eq!(dst, [0xff, 0x66, 0x00, 0xff]);
+
+        // 半透明：R=255,G=102,B=0,A=128 -> (128, 51, 0, 128)
+        let src = [0x00u8, 0x66, 0xff, 0x80];
+        bgra_buf_to_premul_rgba(&mut dst, &src);
+        assert_eq!(dst, [128, 51, 0, 128]);
+    }
+
+    /// 上屏换序必须与 from_bgra 可逆（A=255 场景）。
+    #[test]
+    fn rgba_bgra_roundtrip() {
+        let rgba = [0x30u8, 0x20, 0x10, 0xFF];
+        let mut bgra = [0u8; 4];
+        rgba_buf_to_bgra(&mut bgra, &rgba);
+        assert_eq!(bgra, [0x10, 0x20, 0x30, 0xFF]);
+        let mut back = [0u8; 4];
+        bgra_buf_to_rgba(&mut back, &bgra);
+        assert_eq!(back, rgba);
     }
 }

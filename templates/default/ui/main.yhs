@@ -1,5 +1,64 @@
-// yuanhuishan 界面文件示例（模板 default）
-version = 1
-root { type = "Overlay"; props { color = "#00000080" } }
-node "hello" { type = "Text"; props { text = "Hello yuanhuishan"; x = 24; y = 24; size = 20; color = "#FFFFFF" } }
-node "quit" { type = "Button"; props { label = "退出"; x = 24; y = 60; width = 80; height = 28; radius = 6 }; on = "quit" }
+{
+  "version": 1,
+  "root": { "props": { "background": "#101418ff" } },
+  "content": [
+    {
+      "type": "Overlay",
+      "id": "bg",
+      "props": { "background": "#101418ff" }
+    },
+    {
+      "type": "TextMark",
+      "id": "title",
+      "props": { "content": "Hello yuanhuishan", "x": 32, "y": 32, "color": "#ffffffff" }
+    },
+    {
+      "type": "Button",
+      "id": "primary",
+      "props": {
+        "label": "保存",
+        "x": 32,
+        "y": 96,
+        "width": 104,
+        "height": 32,
+        "radius": 6
+      }
+    },
+    {
+      "type": "Rect",
+      "id": "hint",
+      "props": {
+        "x": 32,
+        "y": 152,
+        "w": 220,
+        "h": 80,
+        "color": "#3399ffff",
+        "strokeWidth": 3
+      }
+    },
+    {
+      "type": "Circle",
+      "id": "dot",
+      "props": {
+        "cx": 320,
+        "cy": 192,
+        "radius": 40,
+        "color": "#ffcc33ff",
+        "strokeWidth": 3
+      }
+    },
+    {
+      "type": "Arrow",
+      "id": "point",
+      "props": {
+        "x1": 380,
+        "y1": 250,
+        "x2": 540,
+        "y2": 180,
+        "color": "#ff3b30ff",
+        "strokeWidth": 4,
+        "head": 16
+      }
+    }
+  ]
+}

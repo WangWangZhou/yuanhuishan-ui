@@ -1,0 +1,142 @@
+# yuanhuishan (元晖山) UI —— 主 CI 门禁
+# 对应文档：测试文档 §11 流水线 / 开发文档 §14 多后端治理
+#
+# 约定：
+# - 默认分支是 master（同时兼容 main）；
+# - skia-safe 后端（yuanhuishan-backend-skia）在 D46–D51 之前不进 CI：
+#   它需要 LLVM/Python/Ninja 工具链，且日常构建刻意排除；
+# - Win32 平台测试与示例只在 windows-latest 上跑。
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------- Job 1：fmt + clippy（Windows：示例与平台 cfg 才能完整编译）----------
+  lint:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      # 显式排除 skia 后端；--all-targets 覆盖 lib / bin / tests / benches / examples。
+      - name: clippy (all targets, skia excluded)
+        run: cargo clippy --workspace --exclude yuanhuishan-backend-skia --all-targets --locked -- -D warnings
+
+  # ---------- Job 2：跨平台测试（平台包按 OS 选择）----------
+  test:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia"
+          - os: macos-latest
+            packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia"
+          - os: windows-latest
+            packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia -p yuanhuishan-win32 -p yuanhuishan-cli"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: Install nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Build
+        run: cargo build ${{ matrix.packages }} --locked --verbose
+      - name: Test (nextest)
+        run: cargo nextest run ${{ matrix.packages }} --locked
+      - name: Doctest
+        run: cargo test --doc ${{ matrix.packages }} --locked
+
+  # ---------- Job 3：CLI 端到端（生成模板项目并 build/test）----------
+  cli:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: CLI unit + integration tests (no dev, portable)
+        run: cargo test -p yuanhuishan-cli --no-default-features --locked
+      # D40：发布精简构建必须完全剔除 notify / watcher。
+      - name: Release CLI contains no watcher (D40)
+        shell: bash
+        run: |
+          cargo build -p yuanhuishan-cli --no-default-features --locked
+          if cargo tree -p yuanhuishan-cli --no-default-features -e normal --locked | grep -q notify; then
+            echo "::error::--no-default-features 仍包含 notify，D40 失败"
+            exit 1
+          fi
+      - name: Generate default/todo projects and build/test them
+        run: python scripts/cli_smoke.py
+
+  # ---------- Job 4：文档 + Skill 自检 ----------
+  docs:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: cargo doc (platform-neutral crates)
+        run: >-
+          cargo doc
+          -p yuanhuishan-core
+          -p yuanhuishan-runtime
+          -p yuanhuishan-backend-tiny-skia
+          -p yuanhuishan-win32
+          --no-deps --locked
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+      - name: Setup Python (for Skill selfcheck)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Skill selfcheck
+        run: python3 .claude/skills/yuanhuishan-dev/scripts/skill_selfcheck.py .claude/skills/yuanhuishan-dev

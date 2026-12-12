@@ -11,13 +11,22 @@ path = "src/lib.rs"
 [dependencies]
 yuanhuishan-core = { path = "../yuanhuishan-core" }
 yuanhuishan-runtime = { path = "../yuanhuishan-runtime" }
-tiny-skia = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
+    "implement",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Direct2D",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# `#[implement]` 宏展开引用 `::windows_core`，需要作为直接依赖可见。
+windows-core = "0.58"
+
+[dev-dependencies]
+# 仅文字黄金图落盘 PNG 用。
+tiny-skia = { workspace = true }

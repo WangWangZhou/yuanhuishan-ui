@@ -11,6 +11,6 @@ description = "yuanhuishan-UI 纯逻辑核心：CanvasBackend 契约 / Rgba / Wi
 # 工厂/注册表一律在 yuanhuishan-runtime，避免 Cargo 依赖环。
 [dependencies]
 
+# dev-dependencies 也刻意留空：core 的测试只用自研类型与 std，
+# 这样 `cargo test -p yuanhuishan-core` 在任意平台都无需引擎工具链。
 [dev-dependencies]
-# 仅单测用，不进发布产物
-tiny-skia = { workspace = true }
