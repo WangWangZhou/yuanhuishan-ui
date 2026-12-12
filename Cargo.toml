@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+exclude = ["examples/dual_backend"]  # 独立 feature 矩阵，单独构建
+members = [
+  "crates/yuanhuishan-core",    # 纯逻辑，零平台依赖，不引 windows-rs / tiny-skia / skia-safe
+  "crates/yuanhuishan-backend-tiny-skia", # 后端 A：tiny-skia（默认，截图主路径）
+  "crates/yuanhuishan-backend-skia",      # 后端 B：skia-safe（可选，控制面板）
+  "crates/yuanhuishan-win32",   # N0 唯一平台实现（DirectWrite + Win32 + GDI）
+  "crates/yuanhuishan-macos",   # N1 占位
+  "crates/yuanhuishan-linux",   # N1 占位
+  "crates/yuanhuishan-wasm",    # N2
+  "crates/yuanhuishan-mobile",  # N5 Android / iOS
+  "crates/yuanhuishan-embedded",# N7 独立立项：no_std 核心，不复用 tiny-skia
+  "crates/yuanhuishan-ffi",     # N4 C ABI（语言绑定唯一基座）
+  "crates/yuanhuishan-cli",     # N3 yuanhuishan new/check/add/dev/reload
+  "crates/yuanhuishan-designer",# M6 Puck 设计器宿主（WebView2）
+]
+[workspace.dependencies]
+tiny-skia = "0.12"
+skia-safe = "0.158"
+thiserror = "2"

@@ -1,0 +1,5 @@
+// yuanhuishan 界面文件示例（模板 default）
+version = 1
+root { type = "Overlay"; props { color = "#00000080" } }
+node "hello" { type = "Text"; props { text = "Hello yuanhuishan"; x = 24; y = 24; size = 20; color = "#FFFFFF" } }
+node "quit" { type = "Button"; props { label = "退出"; x = 24; y = 60; width = 80; height = 28; radius = 6 }; on = "quit" }

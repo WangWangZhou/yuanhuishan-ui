@@ -1,0 +1,5 @@
+[package]
+name = "yuanhuishan-macos"
+version = "0.1.0"
+edition = "2021"
+# 占位：对应节点启动前不写实现（计划文档 §7）

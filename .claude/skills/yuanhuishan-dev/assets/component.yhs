@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "root": { "props": { "background": "#00000088" } },
+  "content": [
+    {
+      "type": "SelectionRect",
+      "id": "sel1",
+      "props": { "borderColor": "#3399FF", "borderWidth": 2, "dashed": false }
+    },
+    {
+      "type": "Toolbar",
+      "id": "tb1",
+      "props": { "position": "bottom", "items": ["rect", "arrow", "text", "mosaic"] }
+    },
+    {
+      "type": "Button",
+      "id": "mybutton",
+      "props": { "label": "保存", "width": 80, "height": 28, "radius": 6 }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "yuanhuishan-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "yuanhuishan-UI 纯逻辑核心：CanvasBackend 契约 / Rgba / Widget / Schema / 布局 / HMR"
+
+[features]
+default = ["backend-tiny-skia"]
+backend-tiny-skia = []
+backend-skia = []
+
+[dependencies]

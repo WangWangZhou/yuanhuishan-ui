@@ -1,0 +1,18 @@
+[package]
+name = "yuanhuishan-backend-skia"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "skia-safe 渲染后端（CPU/GPU，富文本/SVG/合成，控制面板）；全仓唯一允许出现 skia_safe:: 的 crate"
+
+[features]
+default = []
+skia-safe = ["dep:skia-safe"]
+gl = ["skia-safe", "skia-safe/gl"]
+vulkan = ["skia-safe", "skia-safe/vulkan"]
+metal = ["skia-safe", "skia-safe/metal"]
+d3d = ["skia-safe", "skia-safe/d3d"]
+
+[dependencies]
+skia-safe = { workspace = true, optional = true, features = ["textlayout"] }
+yuanhuishan-core = { path = "../yuanhuishan-core", default-features = false }

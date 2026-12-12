@@ -1,0 +1,14 @@
+// 模板项目 main.rs 预览（templates/default 的落点）：.yhs 由 SchemaCompiler 编成 Widget 树
+use yuanhuishan_core::{Canvas2D, SchemaCompiler, Rgba};
+use yuanhuishan_win32::{Win32Window, DirectWriteText};
+
+fn main() {
+    let schema = yuanhuishan_core::parse_yhs(include_str!("ui/main.yhs")).unwrap();
+    let widgets = SchemaCompiler::compile(schema).unwrap();
+    let mut win = Win32Window::new("yuanhuishan app", 800, 600);
+    let ts = DirectWriteText::new();
+    win.run_event_loop(|canvas: &mut Canvas2D| {
+        canvas.clear(Rgba::new(0, 0, 0, 255));
+        for w in &widgets { w.draw(canvas, &ts); }
+    });
+}

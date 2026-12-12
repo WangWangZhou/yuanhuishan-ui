@@ -1,0 +1,10 @@
+[package]
+name = "yuanhuishan-backend-tiny-skia"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "tiny-skia 渲染后端（轻量纯 CPU，截图主路径）；全仓唯一允许出现 tiny_skia:: 的 crate"
+
+[dependencies]
+tiny-skia = { workspace = true }
+yuanhuishan-core = { path = "../yuanhuishan-core", default-features = false }

@@ -1,0 +1,24 @@
+[package]
+name = "example-dual-backend"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "双后端同开 spike：tiny-skia 截图窗口 + skia-safe 控制面板窗口，共享 DrawOp 序列"
+
+[dependencies]
+yuanhuishan-core = { path = "../../crates/yuanhuishan-core", default-features = false }
+yuanhuishan-backend-tiny-skia = { path = "../../crates/yuanhuishan-backend-tiny-skia", optional = true }
+yuanhuishan-backend-skia = { path = "../../crates/yuanhuishan-backend-skia", optional = true }
+
+# 平台层（占位：真实项目用 yuanhuishan-win32 / winit）
+winit = { version = "0.30", optional = true }
+
+[features]
+default = ["backend-tiny-skia"]
+backend-tiny-skia = ["yuanhuishan-backend-tiny-skia", "yuanhuishan-core/backend-tiny-skia"]
+backend-skia = ["yuanhuishan-backend-skia", "yuanhuishan-core/backend-skia"]
+
+[[bin]]
+name = "dual_backend"
+path = "src/main.rs"
