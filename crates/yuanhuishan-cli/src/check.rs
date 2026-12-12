@@ -45,6 +45,7 @@ fn describe(e: &SchemaError) -> String {
         }
         SchemaError::InvalidColor(s) => format!("非法颜色 {s:?}"),
         SchemaError::DuplicateId(id) => format!("重复的 id {id:?}（HMR 要求 id 唯一）"),
+        SchemaError::InvalidPatch(msg) => format!("HMR 补丁错误：{msg}"),
         SchemaError::JsonSyntax(msg) => format!("JSON 语法错误：{msg}"),
     }
 }
@@ -79,6 +80,7 @@ fn locate(src: &str, e: &SchemaError) -> (usize, usize) {
             1,
         ),
         SchemaError::InvalidColor(_) => (1, 1),
+        SchemaError::InvalidPatch(_) => (1, 1),
     }
 }
 

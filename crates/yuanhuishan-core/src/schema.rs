@@ -76,6 +76,8 @@ pub enum SchemaError {
     UnknownWidget(String),
     InvalidColor(String),
     DuplicateId(String),
+    /// HMR 补丁与当前树不匹配（编程错误，正常解析不会产生）。
+    InvalidPatch(String),
     JsonSyntax(String),
 }
 
@@ -247,102 +249,103 @@ pub struct SchemaCompiler;
 
 impl SchemaCompiler {
     pub fn compile(schema: &UISchema) -> Result<Vec<Box<dyn Widget>>, SchemaError> {
-        let mut out: Vec<Box<dyn Widget>> = Vec::new();
-        for node in &schema.content {
-            let w: Box<dyn Widget> = match node.kind {
-                WidgetKind::Overlay => Box::new(Overlay {
-                    color: node
-                        .props
-                        .color("background", Rgba::new(0x1e, 0x1e, 0x1e, 0xff)),
-                }),
-                WidgetKind::SelectionRect => Box::new(SelectionRect {
-                    x: node.props.num("x", 0.0),
-                    y: node.props.num("y", 0.0),
-                    w: node.props.num("w", 0.0),
-                    h: node.props.num("h", 0.0),
-                    border: node
-                        .props
-                        .color("borderColor", Rgba::new(0x33, 0x99, 0xff, 0xff)),
-                    dashed: matches!(node.props.get("dashed"), Some(PropValue::Bool(true))),
-                }),
-                WidgetKind::Button => Box::new(Button {
-                    label: node.props.string("label", "Button"),
-                    x: node.props.num("x", 0.0),
-                    y: node.props.num("y", 0.0),
-                    w: node.props.num("width", 80.0),
-                    h: node.props.num("height", 28.0),
-                    bg: node.props.color("bg", Rgba::new(0x2d, 0x2d, 0x2d, 0xff)),
-                    fg: node.props.color("fg", Rgba::new(0xff, 0xff, 0xff, 0xff)),
-                    radius: node.props.num("radius", 6.0),
-                    state: ButtonState::Normal,
-                }),
-                WidgetKind::TextMark => Box::new(TextMark {
-                    content: node.props.string("content", ""),
-                    x: node.props.num("x", 0.0),
-                    y: node.props.num("y", 0.0),
-                    color: node.props.color("color", Rgba::new(0xff, 0xff, 0xff, 0xff)),
-                }),
-                WidgetKind::Toolbar => {
-                    let items = node.props.strings("items");
-                    let padding = node.props.num("padding", 8.0);
-                    let gap = node.props.num("gap", 8.0);
-                    let item_w = node.props.num("itemWidth", 96.0);
-                    let h = node.props.num("height", 64.0);
-                    let natural_w = 2.0 * padding
-                        + items.len() as f32 * item_w
-                        + items.len().saturating_sub(1) as f32 * gap;
-                    let w = node.props.num("width", natural_w.max(1.0));
-                    let mut toolbar = Toolbar::new(
-                        node.props.num("x", 0.0),
-                        node.props.num("y", 0.0),
-                        w,
-                        h,
-                        node.props.num("radius", 12.0),
-                        node.props.color("bg", Rgba::new(0x2a, 0x2a, 0x2a, 0xff)),
-                    );
-                    for id in items {
-                        toolbar = toolbar.with_button(id.clone(), id, item_w);
-                    }
-                    toolbar.layout_row(padding, gap);
-                    Box::new(toolbar)
+        schema.content.iter().map(Self::compile_node).collect()
+    }
+
+    /// 只编译一个节点。HMR 局部重建（D38）用它替换变更子树。
+    pub fn compile_node(node: &Node) -> Result<Box<dyn Widget>, SchemaError> {
+        let w: Box<dyn Widget> = match node.kind {
+            WidgetKind::Overlay => Box::new(Overlay {
+                color: node
+                    .props
+                    .color("background", Rgba::new(0x1e, 0x1e, 0x1e, 0xff)),
+            }),
+            WidgetKind::SelectionRect => Box::new(SelectionRect {
+                x: node.props.num("x", 0.0),
+                y: node.props.num("y", 0.0),
+                w: node.props.num("w", 0.0),
+                h: node.props.num("h", 0.0),
+                border: node
+                    .props
+                    .color("borderColor", Rgba::new(0x33, 0x99, 0xff, 0xff)),
+                dashed: matches!(node.props.get("dashed"), Some(PropValue::Bool(true))),
+            }),
+            WidgetKind::Button => Box::new(Button {
+                label: node.props.string("label", "Button"),
+                x: node.props.num("x", 0.0),
+                y: node.props.num("y", 0.0),
+                w: node.props.num("width", 80.0),
+                h: node.props.num("height", 28.0),
+                bg: node.props.color("bg", Rgba::new(0x2d, 0x2d, 0x2d, 0xff)),
+                fg: node.props.color("fg", Rgba::new(0xff, 0xff, 0xff, 0xff)),
+                radius: node.props.num("radius", 6.0),
+                state: ButtonState::Normal,
+            }),
+            WidgetKind::TextMark => Box::new(TextMark {
+                content: node.props.string("content", ""),
+                x: node.props.num("x", 0.0),
+                y: node.props.num("y", 0.0),
+                color: node.props.color("color", Rgba::new(0xff, 0xff, 0xff, 0xff)),
+            }),
+            WidgetKind::Toolbar => {
+                let items = node.props.strings("items");
+                let padding = node.props.num("padding", 8.0);
+                let gap = node.props.num("gap", 8.0);
+                let item_w = node.props.num("itemWidth", 96.0);
+                let h = node.props.num("height", 64.0);
+                let natural_w = 2.0 * padding
+                    + items.len() as f32 * item_w
+                    + items.len().saturating_sub(1) as f32 * gap;
+                let w = node.props.num("width", natural_w.max(1.0));
+                let mut toolbar = Toolbar::new(
+                    node.props.num("x", 0.0),
+                    node.props.num("y", 0.0),
+                    w,
+                    h,
+                    node.props.num("radius", 12.0),
+                    node.props.color("bg", Rgba::new(0x2a, 0x2a, 0x2a, 0xff)),
+                );
+                for id in items {
+                    toolbar = toolbar.with_button(id.clone(), id, item_w);
                 }
-                WidgetKind::Rect => {
-                    let mut mark = RectMark::new(
-                        node.props.num("x", 0.0),
-                        node.props.num("y", 0.0),
-                        node.props.num("w", 0.0),
-                        node.props.num("h", 0.0),
-                    );
-                    mark.color = node.props.color("color", MARK_COLOR);
-                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
-                    Box::new(mark)
-                }
-                WidgetKind::Circle => {
-                    let mut mark = CircleMark::new(
-                        node.props.num("cx", 0.0),
-                        node.props.num("cy", 0.0),
-                        node.props.num("radius", 40.0),
-                    );
-                    mark.color = node.props.color("color", MARK_COLOR);
-                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
-                    Box::new(mark)
-                }
-                WidgetKind::Arrow => {
-                    let mut mark = ArrowMark::new(
-                        node.props.num("x1", 0.0),
-                        node.props.num("y1", 0.0),
-                        node.props.num("x2", 0.0),
-                        node.props.num("y2", 0.0),
-                    );
-                    mark.color = node.props.color("color", MARK_COLOR);
-                    mark.width = node.props.num("strokeWidth", MARK_WIDTH);
-                    mark.head = node.props.num("head", 14.0);
-                    Box::new(mark)
-                }
-            };
-            out.push(w);
-        }
-        Ok(out)
+                toolbar.layout_row(padding, gap);
+                Box::new(toolbar)
+            }
+            WidgetKind::Rect => {
+                let mut mark = RectMark::new(
+                    node.props.num("x", 0.0),
+                    node.props.num("y", 0.0),
+                    node.props.num("w", 0.0),
+                    node.props.num("h", 0.0),
+                );
+                mark.color = node.props.color("color", MARK_COLOR);
+                mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                Box::new(mark)
+            }
+            WidgetKind::Circle => {
+                let mut mark = CircleMark::new(
+                    node.props.num("cx", 0.0),
+                    node.props.num("cy", 0.0),
+                    node.props.num("radius", 40.0),
+                );
+                mark.color = node.props.color("color", MARK_COLOR);
+                mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                Box::new(mark)
+            }
+            WidgetKind::Arrow => {
+                let mut mark = ArrowMark::new(
+                    node.props.num("x1", 0.0),
+                    node.props.num("y1", 0.0),
+                    node.props.num("x2", 0.0),
+                    node.props.num("y2", 0.0),
+                );
+                mark.color = node.props.color("color", MARK_COLOR);
+                mark.width = node.props.num("strokeWidth", MARK_WIDTH);
+                mark.head = node.props.num("head", 14.0);
+                Box::new(mark)
+            }
+        };
+        Ok(w)
     }
 }
 

@@ -119,10 +119,10 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
 
 ## 当前状态
 
-**W1–W7 已完成并通过本机验证**（Windows 11 + Rust 1.99）：
+**W1–W8 已完成并通过本机验证**（Windows 11 + Rust 1.99）：
 
 - 构建：`cargo build` 通过（默认只构建 tiny-skia，不拉 skia-safe 工具链）；
-- 测试：`cargo test` 全绿——core 59 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 21 项、CLI 18 项；
+- 测试：`cargo test` 全绿——core 66 项（含 1 个文档测试）、runtime 6 项、黄金图 11 项、win32 21 项、CLI 21 项；
 - `scripts/test_quick.py` 全绿，基线：`overlay_half`、`selection_solid`、`selection_dash`、
   `rounded_rect`、`toolbar`、`blur`、`mosaic`、`annotations`、`text_mixed`（DPI 100/125/150）；
 - W1 上屏：`Win32Window::present` 一次 `StretchDIBits`；
@@ -150,8 +150,13 @@ let text = yuanhuishan_core::schema::to_yhs(&schema); // round-trip
 - W7 CLI：`yuanhuishan new`（default / todo 两套内嵌模板，生成即可 `cargo run`）、
   `check`（白名单 / 版本 / id 唯一性，JSON 语法与类型错误带行列号）、
   `add`（从 `components.json` 追加白名单组件）；`scripts/cli_smoke.py` 端到端验证；
+- W8 HMR 上半：core `diff_schema` / `apply_patch` 按稳定 `id` 增删改，未变控件
+  `Box<dyn Widget>` 指针保持不变；CLI `dev` 子命令（`notify` + 200ms 去抖）串联
+  watch → diff → patch → 预览窗口重绘，保存 `.yhs` 即热替换，解析失败时保留旧界面；
+  搜文件监听与预览代码位于默认 `dev` feature，`cargo build -p yuanhuishan-cli
+  --no-default-features` 的依赖树只剩 core（发布构建不含 watcher）；
+  演示：`yuanhuishan dev --dir ui`；
 - 几何工具：`Rect` / `Point` / 脏矩形合并 `merge_dirty`（纯逻辑单测）。
 
-待补（按计划文档任务号）：W8 HMR（D36–D40：watcher / diff / apply / dev）、
-W9 状态保留（D41–D45）、skia 后端验收（D46–D51）、VDD 下 125/200% 矩阵、
-沙盒冒烟提权实跑、彩色 emoji、文字包围盒级性能优化、效果性能调优。
+待补（按计划文档任务号）：W9 状态保留（D41–D45）、skia 后端验收（D46–D51）、
+VDD 下 125/200% 矩阵、沙盒冒烟提权实跑、彩色 emoji、文字包围盒级性能优化、效果性能调优。

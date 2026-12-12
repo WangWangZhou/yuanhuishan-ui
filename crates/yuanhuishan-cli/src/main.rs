@@ -1,9 +1,13 @@
-//! yuanhuishan-cli：`new` / `check` / `add`（W7），`dev` / `reload` 在 W8。
+//! yuanhuishan-cli：`new` / `check` / `add`（W7），`dev` 热替换（W8）。
 //!
-//! 零第三方依赖：参数解析手写，模板与组件清单用 `include_str!` 编进二进制。
+//! `new` / `check` / `add` 零第三方依赖：参数解析手写，模板与组件清单用
+//! `include_str!` 编进二进制。文件监听与预览窗口在 `dev` feature 下引入
+//! notify + runtime + win32，关闭该 feature 即可构建无监听器的精简 CLI（D40）。
 
 mod add;
 mod check;
+#[cfg(feature = "dev")]
+mod dev;
 mod new;
 
 use std::path::PathBuf;
@@ -16,14 +20,16 @@ const USAGE: &str = "\
       新建项目（模板内嵌，生成后可直接 cargo run）
   check <file.yhs>...        校验 .yhs（白名单 / 版本 / id 唯一性，错误带行号）
   add <组件> [--file <path>]  从 components.json 追加白名单组件
-  dev [--dir ui]             监听 .yhs + HMR（W8/D39，尚未实现）
-  reload <path>              触发一次热替换（W8/D43，尚未实现）
+  dev [--dir ui] [--file <path>]
+      监听 .yhs，保存后 diff + 局部热替换并重绘（W8）
+  reload <path>              触发一次热替换（W9，尚未实现）
 
 示例:
   yuanhuishan new demo
   cd demo && cargo run
   yuanhuishan check ui/main.yhs
-  yuanhuishan add Button --file ui/main.yhs";
+  yuanhuishan add Button --file ui/main.yhs
+  yuanhuishan dev --dir ui";
 
 fn main() {
     std::process::exit(run());
@@ -35,13 +41,9 @@ fn run() -> i32 {
         Some("new") => cmd_new(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("add") => cmd_add(&args[1..]),
-        Some("dev") => {
-            let dir = flag_value(&args, "--dir").unwrap_or("ui");
-            eprintln!("dev watch {dir} —— W8/D39 尚未实现");
-            2
-        }
+        Some("dev") => cmd_dev(&args[1..]),
         Some("reload") => {
-            eprintln!("reload —— W8/D43 尚未实现");
+            eprintln!("reload —— W9/D43 尚未实现");
             2
         }
         Some("help" | "--help" | "-h") | None => {
@@ -185,11 +187,50 @@ fn cmd_add(args: &[String]) -> i32 {
     }
 }
 
-fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter()
-        .position(|a| a == name)
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
+fn cmd_dev(args: &[String]) -> i32 {
+    let mut dir: Option<String> = None;
+    let mut file: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dir" => match args.get(i + 1) {
+                Some(v) => {
+                    dir = Some(v.clone());
+                    i += 2;
+                }
+                None => return usage_error("--dir 缺少参数"),
+            },
+            "--file" => match args.get(i + 1) {
+                Some(v) => {
+                    file = Some(v.clone());
+                    i += 2;
+                }
+                None => return usage_error("--file 缺少参数"),
+            },
+            other if other.starts_with('-') => {
+                return usage_error(&format!("dev 不认识的选项 {other:?}"))
+            }
+            other => {
+                if file.is_some() {
+                    return usage_error("dev 只接受一个 .yhs 路径");
+                }
+                file = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    {
+        dev::run(dir.as_deref(), file.as_deref())
+    }
+    #[cfg(not(feature = "dev"))]
+    {
+        let _ = (dir, file);
+        eprintln!("本二进制未启用 dev feature：请用默认 feature 重新构建，或运行 cargo run -p yuanhuishan-cli -- dev");
+        2
+    }
 }
 
 fn usage_error(msg: &str) -> i32 {

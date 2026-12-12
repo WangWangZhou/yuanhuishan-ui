@@ -58,7 +58,7 @@ jobs:
           - os: macos-latest
             packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia"
           - os: windows-latest
-            packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia -p yuanhuishan-win32"
+            packages: "-p yuanhuishan-core -p yuanhuishan-runtime -p yuanhuishan-backend-tiny-skia -p yuanhuishan-win32 -p yuanhuishan-cli"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -97,8 +97,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: CLI unit + integration tests
-        run: cargo test -p yuanhuishan-cli --locked
+      - name: CLI unit + integration tests (no dev, portable)
+        run: cargo test -p yuanhuishan-cli --no-default-features --locked
+      # D40：发布精简构建必须完全剔除 notify / watcher。
+      - name: Release CLI contains no watcher (D40)
+        shell: bash
+        run: |
+          cargo build -p yuanhuishan-cli --no-default-features --locked
+          if cargo tree -p yuanhuishan-cli --no-default-features -e normal --locked | grep -q notify; then
+            echo "::error::--no-default-features 仍包含 notify，D40 失败"
+            exit 1
+          fi
       - name: Generate default/todo projects and build/test them
         run: python scripts/cli_smoke.py
 
