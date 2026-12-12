@@ -21,3 +21,7 @@ backend-direct2d = []
 yuanhuishan-core = { path = "../yuanhuishan-core" }
 yuanhuishan-backend-tiny-skia = { path = "../yuanhuishan-backend-tiny-skia", optional = true }
 yuanhuishan-backend-skia = { path = "../yuanhuishan-backend-skia", optional = true }
+
+[dev-dependencies]
+# 仅黄金图测试落盘 PNG 用；运行期代码不碰引擎类型（像素以 &[u8] 传递）。
+tiny-skia = { workspace = true }

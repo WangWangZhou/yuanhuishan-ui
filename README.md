@@ -3,6 +3,15 @@
 轻量、声明式、**双后端**跨平台桌面 UI 框架，底层为 [tiny-skia](https://github.com/linebender/tiny-skia)（默认）与 [skia-safe](https://github.com/rust-skia/rust-skia)（可选）。
 对标 Slint 的定位，面向桌面小工具的低代码开发与测试：截图软件、待办事项、桌面收藏夹、项目管理助手、翻译软件、AI Agent 应用。
 
+中文名称
+鸢晖嬗
+
+逐字释义
+鸢（高飞之鸟）· 晖（日光，呼应渲染/显示）· 嬗（演进）
+
+意象
+轻快上扬、面向显示的演进框架
+
 ## 包内有什么
 
 ```
@@ -59,4 +68,16 @@ python tests/../scripts/test_dual_backend.py --skip-build  # 双后端比对
 
 ## 当前状态
 
-骨架阶段：双后端契约与 tiny-skia 后端基本可编译；skia 后端、`blur/mosaic`、DirectWrite COM 调用为待补实现（见计划文档任务号）。未在本机执行过 `cargo build`（环境无 Rust 工具链）。
+**W1 / M0 骨架、W2 / M1 选区已完成并通过本机验证**（Windows 11 + Rust 1.99）：
+
+- 构建：`cargo build` 通过（默认只构建 tiny-skia，不拉 skia-safe 工具链）；
+- 测试：`cargo test` 全绿——core 32 项、runtime 6 项、黄金图 7 项、Win32 消息集成 4 项；
+- `scripts/test_quick.py` 全绿，基线：`overlay_half`、`selection_solid`、`selection_dash`、`rounded_rect`；
+- W1 上屏：`Win32Window::present` 一次 `StretchDIBits`；
+  演示：`cargo run -p yuanhuishan-win32 --example overlay`；
+- W2 选区：`core::event::SelectionMachine`（空闲/拖拽/提交/取消）+ Win32 鼠标消息接入
+  （`SetCapture`、Esc 与 `WM_CAPTURECHANGED` 取消）；
+  演示：`cargo run -p yuanhuishan-win32 --example selection`；
+- 几何工具：`Rect` / `Point` / 脏矩形合并 `merge_dirty`（纯逻辑单测）。
+
+待补（按计划文档任务号）：skia 后端（D46–D51）、`blur/mosaic`（W5）、DirectWrite COM 调用（W3/D12–D13）。

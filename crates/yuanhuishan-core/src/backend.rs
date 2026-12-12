@@ -13,6 +13,10 @@
 //! - 运行期同开分工：一进程多实例，按窗口/面板各持一个后端；
 //! - 运行期插件化：等 `yuanhuishan-ffi` C ABI 稳定后再议。
 
+// `stroke_rect` 等是双后端的稳定契约，参数拆分意味着所有后端跟改；
+// 参数个数是刻意保留的，不是遗漏。改 trait 签名前先按 SKILL 安全阀反问。
+#![allow(clippy::too_many_arguments)]
+
 use crate::color::Rgba;
 use crate::text::TextSystem;
 
@@ -111,10 +115,10 @@ pub trait CanvasBackend: Send {
     fn supports(&self, _cap: Capability) -> bool { false }
 
     /// 回放一份绘制指令（跨后端 WYSIWYG 的落地点）。默认逐条分派，后端可覆写做批处理。
-    fn replay(&mut self, ops: &[DrawOp], ts: &dyn TextSystem)
-    where
-        Self: Sized,
-    {
+    ///
+    /// ⚠️ 不能加 `where Self: Sized`：`Canvas2D` 持有 `Box<dyn CanvasBackend>`，
+    /// 带 Sized 约束的方法在 trait object 上不可调用。
+    fn replay(&mut self, ops: &[DrawOp], ts: &dyn TextSystem) {
         for op in ops {
             match op {
                 DrawOp::FillRect { x, y, w, h, color } =>

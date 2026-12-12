@@ -3,8 +3,11 @@
 //! 红线：本 crate 可以出现 `tiny_skia::`；但 `yuanhuishan-core` 里绝不能出现。
 //! 与本后端同级的 `yuanhuishan-backend-skia` 互不感知。
 
+// 实现 core 的稳定契约，参数形状必须与 trait 一致。
+#![allow(clippy::too_many_arguments)]
+
 use yuanhuishan_core::backend::CanvasBackend;
-use yuanhuishan_core::color::{bgra_buf_to_rgba, Rgba};
+use yuanhuishan_core::color::{bgra_buf_to_premul_rgba, Rgba};
 use yuanhuishan_core::text::TextSystem;
 
 pub mod color {
@@ -23,6 +26,36 @@ pub struct TinySkiaBackend {
     pixmap: tiny_skia::Pixmap,
 }
 
+/// 圆角矩形路径。
+///
+/// tiny-skia 0.12 的 `PathBuilder` 没有 `from_rounded_rect`，这里按
+/// kappa = 0.5522848 的四段三次贝塞尔拼一个视觉等价的圆角矩形。
+/// （W2/D6 若要做像素级圆角黄金图，再评估精确圆弧。）
+fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
+    use tiny_skia::PathBuilder;
+
+    let rect = tiny_skia::Rect::from_xywh(x, y, w, h)?;
+    if r <= 0.0 {
+        return Some(PathBuilder::from_rect(rect));
+    }
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let k = 0.552_284_8 * r;
+    let (x0, y0, x1, y1) = (x, y, x + w, y + h);
+
+    let mut pb = PathBuilder::new();
+    pb.move_to(x0 + r, y0);
+    pb.line_to(x1 - r, y0);
+    pb.cubic_to(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r);
+    pb.line_to(x1, y1 - r);
+    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+    pb.line_to(x0 + r, y1);
+    pb.cubic_to(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r);
+    pb.line_to(x0, y0 + r);
+    pb.cubic_to(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0);
+    pb.close();
+    pb.finish()
+}
+
 impl TinySkiaBackend {
     pub fn pixmap(&self) -> &tiny_skia::Pixmap { &self.pixmap }
     pub fn pixmap_mut(&mut self) -> &mut tiny_skia::Pixmap { &mut self.pixmap }
@@ -38,7 +71,8 @@ impl CanvasBackend for TinySkiaBackend {
             return None;
         }
         let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
-        bgra_buf_to_rgba(pixmap.data_mut(), &buf[..(w * h * 4) as usize]);
+        // 一次换序 + 预乘：Pixmap 内部是预乘 RGBA，不预乘会偏亮/偏色。
+        bgra_buf_to_premul_rgba(pixmap.data_mut(), &buf[..(w * h * 4) as usize]);
         Some(Self { pixmap })
     }
 
@@ -66,9 +100,7 @@ impl CanvasBackend for TinySkiaBackend {
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(color::to_paint_color(c));
         paint.anti_alias = true;
-        paint.style = tiny_skia::FillRule::default(); // 仅占位，真正控制走 stroke
-        let mut stroke = tiny_skia::Stroke::default();
-        stroke.width = width;
+        let mut stroke = tiny_skia::Stroke { width, ..Default::default() };
         if dashed {
             // ★ 字段名按 tiny-skia 0.12 为 `dash`（旧版名 stroke_dash）；
             //   StrokeDash::new 返回 Option，需先判空。
@@ -89,11 +121,10 @@ impl CanvasBackend for TinySkiaBackend {
         let mut paint = tiny_skia::Paint::default();
         paint.set_color(color::to_paint_color(c));
         paint.anti_alias = true;
-        let path = tiny_skia::PathBuilder::from_rounded_rect(
-            tiny_skia::Rect::from_xywh(x, y, w, h).unwrap_or(tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).unwrap()),
-            r, r);
-        self.pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding,
-                              tiny_skia::Transform::identity(), None);
+        if let Some(path) = rounded_rect_path(x, y, w, h, r) {
+            self.pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding,
+                                  tiny_skia::Transform::identity(), None);
+        }
     }
 
     fn draw_text(&mut self, ts: &dyn TextSystem,
@@ -105,10 +136,14 @@ impl CanvasBackend for TinySkiaBackend {
         let h = self.pixmap.height();
         let mut scratch = vec![0u8; (w * h * 4) as usize];
         ts.draw(&mut scratch, w, h, (w * 4) as usize, s, x, y, size, color);
-        // 把文字缓冲按 alpha 合成进 pixmap（预乘源 over 预乘目标）
+        // 把文字缓冲按 alpha 合成进 pixmap（预乘源 over 预乘目标）。
+        // TODO(N0/D13): 现在是「非零即覆盖」的占位实现，等 DirectWrite 接上后
+        // 换成标准 src-over 混合并补文字黄金图。
         let dst = self.pixmap.data_mut();
-        for (d, s) in dst.iter_mut().zip(scratch.iter()).take((w * h * 4) as usize) {
-            if *s != 0 { *d = *s; }
+        for (d, src) in dst.iter_mut().zip(scratch.iter()).take((w * h * 4) as usize) {
+            if *src != 0 {
+                *d = *src;
+            }
         }
     }
 

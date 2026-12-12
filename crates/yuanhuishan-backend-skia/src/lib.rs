@@ -7,6 +7,9 @@
 //!    （沙盒无 Rust 工具链）。首次本机构建需核对：Font::new / draw_str /
 //!    PathEffect::dash / Surface::read_pixels 的签名。
 
+// 实现 core 的稳定契约，参数形状必须与 trait 一致。
+#![allow(clippy::too_many_arguments)]
+
 use yuanhuishan_core::backend::{BackendKind, CanvasBackend, Capability};
 use yuanhuishan_core::color::Rgba;
 use yuanhuishan_core::text::TextSystem;

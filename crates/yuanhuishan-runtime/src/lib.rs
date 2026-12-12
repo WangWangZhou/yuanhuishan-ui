@@ -21,36 +21,59 @@ use yuanhuishan_core::backend::{BackendKind, CanvasBackend};
 /// 后端构造闭包类型。
 pub type BackendCtor = Box<dyn Fn(u32, u32) -> Option<Box<dyn CanvasBackend>> + Send + Sync>;
 
+/// 抓屏缓冲构造闭包类型（BGRA → 后端实例）。
+pub type BgraCtor =
+    Box<dyn Fn(&[u8], u32, u32) -> Option<Box<dyn CanvasBackend>> + Send + Sync>;
+
 /// 后端注册表。支持：
 /// - **编译期多选一**：只启用一个 feature 时，表里只有一项；
 /// - **运行期同开分工**：多个 feature 同时启用时，表里有多项，
 ///   同一进程可按窗口/面板各 `create` 一个不同后端的实例（截图 tiny-skia + 控制面板 skia）。
 pub struct BackendRegistry {
     ctors: Vec<(BackendKind, BackendCtor)>,
+    bgra_ctors: Vec<(BackendKind, BgraCtor)>,
 }
 
 impl BackendRegistry {
     /// 按编译期 feature 收集可用后端。加后端 = 在这里加一个 cfg 分支。
     pub fn new() -> Self {
-        let mut reg = Self { ctors: Vec::new() };
+        let mut reg = Self { ctors: Vec::new(), bgra_ctors: Vec::new() };
 
         #[cfg(feature = "backend-tiny-skia")]
-        reg.register(
-            BackendKind::TinySkia,
-            Box::new(|w, h| {
-                yuanhuishan_backend_tiny_skia::TinySkiaBackend::new(w, h)
-                    .map(|b| Box::new(b) as Box<dyn CanvasBackend>)
-            }),
-        );
+        {
+            use yuanhuishan_backend_tiny_skia::TinySkiaBackend;
+            reg.register(
+                BackendKind::TinySkia,
+                Box::new(|w, h| {
+                    TinySkiaBackend::new(w, h).map(|b| Box::new(b) as Box<dyn CanvasBackend>)
+                }),
+            );
+            reg.register_from_bgra(
+                BackendKind::TinySkia,
+                Box::new(|buf, w, h| {
+                    TinySkiaBackend::from_bgra(buf, w, h)
+                        .map(|b| Box::new(b) as Box<dyn CanvasBackend>)
+                }),
+            );
+        }
 
         #[cfg(feature = "backend-skia")]
-        reg.register(
-            BackendKind::Skia,
-            Box::new(|w, h| {
-                yuanhuishan_backend_skia::SkiaBackend::new(w, h)
-                    .map(|b| Box::new(b) as Box<dyn CanvasBackend>)
-            }),
-        );
+        {
+            use yuanhuishan_backend_skia::SkiaBackend;
+            reg.register(
+                BackendKind::Skia,
+                Box::new(|w, h| {
+                    SkiaBackend::new(w, h).map(|b| Box::new(b) as Box<dyn CanvasBackend>)
+                }),
+            );
+            reg.register_from_bgra(
+                BackendKind::Skia,
+                Box::new(|buf, w, h| {
+                    SkiaBackend::from_bgra(buf, w, h)
+                        .map(|b| Box::new(b) as Box<dyn CanvasBackend>)
+                }),
+            );
+        }
 
         // ---- 第三/第四后端样板：实现后把 cfg 打开即可 ----
         #[cfg(feature = "backend-canvas")]
@@ -64,6 +87,12 @@ impl BackendRegistry {
     pub fn register(&mut self, kind: BackendKind, ctor: BackendCtor) {
         self.ctors.retain(|(k, _)| *k != kind);
         self.ctors.push((kind, ctor));
+    }
+
+    /// 注册抓屏构造入口。抓屏是截图主路径，必须与 `new` 成对注册。
+    pub fn register_from_bgra(&mut self, kind: BackendKind, ctor: BgraCtor) {
+        self.bgra_ctors.retain(|(k, _)| *k != kind);
+        self.bgra_ctors.push((kind, ctor));
     }
 
     /// 该后端在本构建中是否可用（真实判定，替代 core 里的占位常量）。
@@ -81,6 +110,20 @@ impl BackendRegistry {
         self.ctors.iter()
             .find(|(k, _)| *k == kind)
             .and_then(|(_, ctor)| ctor(w, h))
+    }
+
+    /// 用抓屏 BGRA 缓冲创建指定后端实例（截图主路径）。
+    pub fn create_from_bgra(
+        &self,
+        kind: BackendKind,
+        buf: &[u8],
+        w: u32,
+        h: u32,
+    ) -> Option<Box<dyn CanvasBackend>> {
+        self.bgra_ctors
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .and_then(|(_, ctor)| ctor(buf, w, h))
     }
 
     /// 创建默认后端（注册表第一项）。
@@ -119,6 +162,26 @@ mod tests {
     fn create_returns_none_for_unavailable_backend() {
         let reg = BackendRegistry::new();
         assert!(reg.create(BackendKind::Canvas, 8, 8).is_none());
+    }
+
+    /// D4：抓屏 BGRA 走 registry 装配，一次换序 + 预乘。
+    #[test]
+    fn create_from_bgra_swaps_and_premultiplies() {
+        let reg = BackendRegistry::new();
+        // BGRA = (0x00, 0x66, 0xff, 0x80) -> 预乘 RGBA (128, 51, 0, 128)
+        let bgra = [0x00u8, 0x66, 0xff, 0x80];
+        let b = reg
+            .create_from_bgra(BackendKind::TinySkia, &bgra, 1, 1)
+            .expect("tiny-skia 必须具备 from_bgra 入口");
+        assert_eq!(b.rgba_bytes(), &[128, 51, 0, 128]);
+    }
+
+    #[test]
+    fn create_from_bgra_rejects_short_buffer() {
+        let reg = BackendRegistry::new();
+        assert!(reg
+            .create_from_bgra(BackendKind::TinySkia, &[0u8; 3], 1, 1)
+            .is_none());
     }
 
     /// 运行期双后端同开：两个不同 kind 各持一个实例，互不干扰。

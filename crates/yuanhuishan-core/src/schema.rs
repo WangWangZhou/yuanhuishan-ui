@@ -14,6 +14,10 @@
 //!   ]
 //! }
 //! ```
+//!
+//! ★ 零依赖约束：core 的 `[dependencies]` 必须为空，因此这里内置一个
+//!   够用的 JSON 子集解析器，而不是引 serde_json。W6/D26 若需要更完整的
+//!   语法支持，再在「不破坏 core 零依赖」的前提下换实现。
 
 use crate::color::Rgba;
 use crate::widget::{Button, Overlay, SelectionRect, TextMark, Widget};
@@ -46,6 +50,7 @@ pub enum SchemaError {
     UnsupportedVersion(u32),
     UnknownWidget(String),
     InvalidColor(String),
+    JsonSyntax(String),
 }
 
 /// 一个 `.yhs` 节点（编译前的中间形态）。
@@ -56,12 +61,12 @@ pub struct Node {
     pub props: Props,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Props {
     pub values: std::collections::HashMap<String, PropValue>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PropValue {
     Str(String),
     Num(f32),
@@ -94,31 +99,36 @@ impl Props {
 }
 
 /// 解析后的 `.yhs` 文档（版本号 + 根节点列表）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UISchema {
     pub version: u32,
     pub root_props: Props,
     pub content: Vec<Node>,
 }
 
-/// 解析 `.yhs` 文本。真实实现用 serde_json；此处给出结构与校验骨架。
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.id == other.id && self.props == other.props
+    }
+}
+
+/// 解析 `.yhs` 文本。语法是 JSON 子集，校验版本号与组件白名单。
 pub fn parse_yhs(src: &str) -> Result<UISchema, SchemaError> {
-    let v: serde_json::Value =
-        serde_json::from_str(src).map_err(|_| SchemaError::InvalidColor("<json>".into()))?;
-    let version = v.get("version").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+    let v = json::parse(src).map_err(SchemaError::JsonSyntax)?;
+    let version = v.get("version").and_then(json::Json::as_u32).unwrap_or(0);
     if version != 1 {
         return Err(SchemaError::UnsupportedVersion(version));
     }
     let root_props = parse_props(v.get("root").and_then(|r| r.get("props")));
     let mut content = Vec::new();
-    if let Some(arr) = v.get("content").and_then(|c| c.as_array()) {
+    if let Some(arr) = v.get("content").and_then(json::Json::as_array) {
         for item in arr {
             let ty = item
                 .get("type")
-                .and_then(|t| t.as_str())
+                .and_then(json::Json::as_str)
                 .ok_or_else(|| SchemaError::UnknownWidget("<missing>".into()))?;
             let kind = WidgetKind::parse(ty).ok_or_else(|| SchemaError::UnknownWidget(ty.into()))?;
-            let id = item.get("id").and_then(|i| i.as_str()).map(|s| s.to_string());
+            let id = item.get("id").and_then(json::Json::as_str).map(|s| s.to_string());
             let props = parse_props(item.get("props"));
             content.push(Node { kind, id, props });
         }
@@ -126,22 +136,22 @@ pub fn parse_yhs(src: &str) -> Result<UISchema, SchemaError> {
     Ok(UISchema { version, root_props, content })
 }
 
-fn parse_props(p: Option<&serde_json::Value>) -> Props {
+fn parse_props(p: Option<&json::Json>) -> Props {
     let mut out = Props::default();
-    if let Some(obj) = p.and_then(|x| x.as_object()) {
+    if let Some(obj) = p.and_then(json::Json::as_object) {
         for (k, v) in obj {
             let pv = match v {
-                serde_json::Value::String(s) => {
+                json::Json::Str(s) => {
                     if let Some(hex) = s.strip_prefix('#') {
                         parse_hex_color(hex)
                             .map(PropValue::Color)
-                            .unwrap_or(PropValue::Str(s.clone()))
+                            .unwrap_or_else(|| PropValue::Str(s.clone()))
                     } else {
                         PropValue::Str(s.clone())
                     }
                 }
-                serde_json::Value::Number(n) => PropValue::Num(n.as_f32().unwrap_or(0.0)),
-                serde_json::Value::Bool(b) => PropValue::Bool(*b),
+                json::Json::Num(n) => PropValue::Num(*n as f32),
+                json::Json::Bool(b) => PropValue::Bool(*b),
                 _ => continue,
             };
             out.values.insert(k.clone(), pv);
@@ -210,6 +220,264 @@ impl SchemaCompiler {
     }
 }
 
+/// 够用就好 JSON 子集解析器（对象/数组/字符串/数字/布尔/null）。
+///
+/// 为什么不用 serde_json：core 必须零依赖（红线）。`.yhs` 的语法由本文件
+/// 单点定义，等 W6 需要更完整语法时再评估是否外移解析器。
+mod json {
+    #[derive(Debug, Clone, PartialEq)]
+    pub enum Json {
+        Null,
+        Bool(bool),
+        Num(f64),
+        Str(String),
+        Array(Vec<Json>),
+        Object(Vec<(String, Json)>),
+    }
+
+    impl Json {
+        pub fn get(&self, key: &str) -> Option<&Json> {
+            match self {
+                Self::Object(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+                _ => None,
+            }
+        }
+        pub fn as_array(&self) -> Option<&[Json]> {
+            match self {
+                Self::Array(a) => Some(a),
+                _ => None,
+            }
+        }
+        pub fn as_object(&self) -> Option<&[(String, Json)]> {
+            match self {
+                Self::Object(o) => Some(o),
+                _ => None,
+            }
+        }
+        pub fn as_str(&self) -> Option<&str> {
+            match self {
+                Self::Str(s) => Some(s),
+                _ => None,
+            }
+        }
+        pub fn as_u32(&self) -> Option<u32> {
+            match self {
+                Self::Num(n) if *n >= 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),
+                _ => None,
+            }
+        }
+    }
+
+    pub fn parse(src: &str) -> Result<Json, String> {
+        let mut p = Parser { b: src.as_bytes(), i: 0 };
+        p.skip_ws();
+        let v = p.value()?;
+        p.skip_ws();
+        if p.i != p.b.len() {
+            return Err(format!("位置 {} 存在多余字符", p.i));
+        }
+        Ok(v)
+    }
+
+    struct Parser<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+
+    impl<'a> Parser<'a> {
+        fn skip_ws(&mut self) {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
+                self.i += 1;
+            }
+        }
+
+        fn eat(&mut self, c: u8) -> Result<(), String> {
+            if self.i < self.b.len() && self.b[self.i] == c {
+                self.i += 1;
+                Ok(())
+            } else {
+                Err(format!("位置 {} 期望 '{}'", self.i, c as char))
+            }
+        }
+
+        fn value(&mut self) -> Result<Json, String> {
+            self.skip_ws();
+            let c = *self.b.get(self.i).ok_or_else(|| "输入意外结束".to_string())?;
+            match c {
+                b'{' => self.object(),
+                b'[' => self.array(),
+                b'"' => self.string().map(Json::Str),
+                b't' => self.literal("true", Json::Bool(true)),
+                b'f' => self.literal("false", Json::Bool(false)),
+                b'n' => self.literal("null", Json::Null),
+                b'-' | b'0'..=b'9' => self.number(),
+                _ => Err(format!("位置 {} 非法字符 '{}'", self.i, c as char)),
+            }
+        }
+
+        fn literal(&mut self, text: &str, v: Json) -> Result<Json, String> {
+            if self.b[self.i..].starts_with(text.as_bytes()) {
+                self.i += text.len();
+                Ok(v)
+            } else {
+                Err(format!("位置 {} 期望 {text}", self.i))
+            }
+        }
+
+        fn object(&mut self) -> Result<Json, String> {
+            self.eat(b'{')?;
+            let mut out = Vec::new();
+            self.skip_ws();
+            if self.b.get(self.i) == Some(&b'}') {
+                self.i += 1;
+                return Ok(Json::Object(out));
+            }
+            loop {
+                self.skip_ws();
+                let key = self.string()?;
+                self.skip_ws();
+                self.eat(b':')?;
+                let val = self.value()?;
+                out.push((key, val));
+                self.skip_ws();
+                match self.b.get(self.i) {
+                    Some(b',') => self.i += 1,
+                    Some(b'}') => {
+                        self.i += 1;
+                        return Ok(Json::Object(out));
+                    }
+                    _ => return Err(format!("位置 {} 对象缺少 ',' 或 '}}'", self.i)),
+                }
+            }
+        }
+
+        fn array(&mut self) -> Result<Json, String> {
+            self.eat(b'[')?;
+            let mut out = Vec::new();
+            self.skip_ws();
+            if self.b.get(self.i) == Some(&b']') {
+                self.i += 1;
+                return Ok(Json::Array(out));
+            }
+            loop {
+                out.push(self.value()?);
+                self.skip_ws();
+                match self.b.get(self.i) {
+                    Some(b',') => self.i += 1,
+                    Some(b']') => {
+                        self.i += 1;
+                        return Ok(Json::Array(out));
+                    }
+                    _ => return Err(format!("位置 {} 数组缺少 ',' 或 ']'", self.i)),
+                }
+            }
+        }
+
+        fn string(&mut self) -> Result<String, String> {
+            self.eat(b'"')?;
+            let mut out = String::new();
+            loop {
+                let c = *self.b.get(self.i).ok_or_else(|| "字符串未闭合".to_string())?;
+                self.i += 1;
+                match c {
+                    b'"' => return Ok(out),
+                    b'\\' => {
+                        let e = *self.b.get(self.i).ok_or_else(|| "转义未结束".to_string())?;
+                        self.i += 1;
+                        match e {
+                            b'"' => out.push('"'),
+                            b'\\' => out.push('\\'),
+                            b'/' => out.push('/'),
+                            b'n' => out.push('\n'),
+                            b'r' => out.push('\r'),
+                            b't' => out.push('\t'),
+                            b'b' => out.push('\u{0008}'),
+                            b'f' => out.push('\u{000C}'),
+                            b'u' => {
+                                let hex = self
+                                    .b
+                                    .get(self.i..self.i + 4)
+                                    .ok_or_else(|| "\\u 转义不完整".to_string())?;
+                                let hex = std::str::from_utf8(hex)
+                                    .map_err(|_| "\\u 转义非 UTF-8".to_string())?;
+                                let code = u32::from_str_radix(hex, 16)
+                                    .map_err(|_| "\\u 转义非法".to_string())?;
+                                self.i += 4;
+                                // 代理对：合并两个 \uXXXX
+                                let ch = if (0xD800..=0xDBFF).contains(&code) {
+                                    if !self.b[self.i..].starts_with(b"\\u") {
+                                        return Err("孤立的高位代理".to_string());
+                                    }
+                                    self.i += 2;
+                                    let lo_hex = self
+                                        .b
+                                        .get(self.i..self.i + 4)
+                                        .ok_or_else(|| "\\u 低位代理不完整".to_string())?;
+                                    let lo = u32::from_str_radix(
+                                        std::str::from_utf8(lo_hex)
+                                            .map_err(|_| "\\u 转义非 UTF-8".to_string())?,
+                                        16,
+                                    )
+                                    .map_err(|_| "\\u 转义非法".to_string())?;
+                                    self.i += 4;
+                                    let v = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
+                                    char::from_u32(v).ok_or_else(|| "代理对非法".to_string())?
+                                } else {
+                                    char::from_u32(code).ok_or_else(|| "\\u 码点非法".to_string())?
+                                };
+                                out.push(ch);
+                            }
+                            _ => return Err(format!("未知转义 '\\{}'", e as char)),
+                        }
+                    }
+                    _ => {
+                        // 原样收集 UTF-8 字节
+                        let start = self.i - 1;
+                        let mut end = self.i;
+                        while end < self.b.len() && self.b[end] != b'"' && self.b[end] != b'\\' {
+                            end += 1;
+                        }
+                        let chunk = std::str::from_utf8(&self.b[start..end])
+                            .map_err(|_| "字符串非 UTF-8".to_string())?;
+                        out.push_str(chunk);
+                        self.i = end;
+                    }
+                }
+            }
+        }
+
+        fn number(&mut self) -> Result<Json, String> {
+            let start = self.i;
+            if self.b.get(self.i) == Some(&b'-') {
+                self.i += 1;
+            }
+            while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
+                self.i += 1;
+            }
+            if self.b.get(self.i) == Some(&b'.') {
+                self.i += 1;
+                while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
+                    self.i += 1;
+                }
+            }
+            if matches!(self.b.get(self.i), Some(b'e') | Some(b'E')) {
+                self.i += 1;
+                if matches!(self.b.get(self.i), Some(b'+') | Some(b'-')) {
+                    self.i += 1;
+                }
+                while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
+                    self.i += 1;
+                }
+            }
+            let text = std::str::from_utf8(&self.b[start..self.i])
+                .map_err(|_| "数字非 UTF-8".to_string())?;
+            text.parse::<f64>()
+                .map(Json::Num)
+                .map_err(|_| format!("位置 {start} 非法数字 '{text}'"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +489,11 @@ mod tests {
         assert_eq!(schema.version, 1);
         let tree = SchemaCompiler::compile(&schema).expect("compile ok");
         assert_eq!(tree.len(), 1);
+        assert_eq!(
+            schema.content[0].props.string("label", ""),
+            "保存",
+            "中文字符串必须原样保留"
+        );
     }
 
     #[test]
@@ -233,5 +506,17 @@ mod tests {
     fn bad_version_rejected() {
         let src = r#"{ "version": 99, "content": [] }"#;
         assert!(matches!(parse_yhs(src), Err(SchemaError::UnsupportedVersion(99))));
+    }
+
+    #[test]
+    fn json_escapes_and_numbers() {
+        let src = r##"{"version":1,"content":[],"root":{"props":{"background":"#1e1e1eff","note":"a\nb"}}}"##;
+        let schema = parse_yhs(src).expect("parse ok");
+        assert_eq!(
+            schema.root_props.color("background", Rgba::TRANSPARENT),
+            Rgba::new(0x1e, 0x1e, 0x1e, 0xff)
+        );
+        assert_eq!(schema.root_props.string("note", ""), "a\nb");
+        assert_eq!(schema.root_props.num("missing", 7.0), 7.0);
     }
 }

@@ -4,6 +4,9 @@
 //!   现在改为持 `Box<dyn CanvasBackend>`，所有绘制转发给后端。
 //!   实例由 `yuanhuishan-runtime::BackendRegistry` 创建，业务层不直接 new。
 
+// 转发方法保持与 `CanvasBackend` 一致的参数形状，避免上层出现两套调用风格。
+#![allow(clippy::too_many_arguments)]
+
 use crate::backend::{CanvasBackend, Capability, DrawOp};
 use crate::color::Rgba;
 use crate::text::TextSystem;

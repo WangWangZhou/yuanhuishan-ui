@@ -7,6 +7,10 @@
 //! `draw` 目标用 `&mut [u8]`（预乘 RGBA、stride = width*4、原点左上），
 //! 而不是 `tiny_skia::Pixmap`——trait 边界不得出现引擎类型。
 
+// 文字绘制天然需要 缓冲/尺寸/stride/文本/坐标/字号/颜色 这些独立参数；
+// 拆结构体会把「后端契约」变成一堆临时 DTO，反而增加双后端维护成本。
+#![allow(clippy::too_many_arguments)]
+
 use crate::color::Rgba;
 
 pub trait TextSystem {

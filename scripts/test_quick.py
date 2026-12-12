@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
-"""快速测试入口（3 分钟内出结果）。
-
-★ 修正记录：
- - 旧版放在 tests/test_quick.py 且调 `cargo test --test golden`（无此 target）；
-   现统一到 scripts/，与 README / 计划文档引用一致；
- - 后端选择走 yuanhuishan-runtime 的 BackendRegistry，不再直连具体后端 crate；
- - 新增 --backend 参数，支持多后端快速校验。
+"""快速测试入口（日常：单测 + 黄金图 + boundary，几分钟内出结果）。
 
 用法：
-    python3 scripts/test_quick.py                # 默认 tiny-skia
-    python3 scripts/test_quick.py --backend skia # 多后端
-    UPDATE_BASELINE=1 python3 scripts/test_quick.py
+    python scripts/test_quick.py                 # 默认 tiny-skia
+    python scripts/test_quick.py --backend skia  # 目标后端（需本机可构建 skia-safe）
+    python scripts/test_quick.py --update-baseline
+    UPDATE_BASELINE=1 python scripts/test_quick.py
 """
 import argparse
 import os
@@ -26,37 +21,53 @@ FEATURE_MAP = {
 }
 
 
-def run(cmd, **kw):
+def run(cmd, env=None):
     print("$", " ".join(cmd))
-    return subprocess.run(cmd, cwd=ROOT, **kw)
+    merged = dict(os.environ)
+    if env:
+        merged.update(env)
+    return subprocess.run(cmd, cwd=ROOT, env=merged)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--backend", default="tiny-skia",
-                    choices=list(FEATURE_MAP))
+    ap.add_argument("--backend", default="tiny-skia", choices=list(FEATURE_MAP))
     ap.add_argument("--update-baseline", action="store_true")
     args = ap.parse_args()
 
+    test_env = {}
     if args.update_baseline or os.environ.get("UPDATE_BASELINE"):
         os.makedirs(BASELINE, exist_ok=True)
-        print(f"[baseline] 清空并重建 {BASELINE}")
+        test_env["UPDATE_BASELINE"] = "1"
+        print(f"[baseline] 将更新 {BASELINE}")
 
-    feat = FEATURE_MAP[args.backend]
-    # 黄金图测试目标在 tests/golden.rs，由 crates/yuanhuishan-runtime 的 dev 依赖承接；
-    # 这里通过 -p 指定包 + --features 走 runtime 的 feature 门控。
-    r = run(["cargo", "test", "-p", "yuanhuishan-runtime",
-             "--no-default-features", "--features", feat,
-             "--test", "golden"])
+    # 1) core 纯数学单测：零依赖，任何平台都能跑
+    r = run(["cargo", "test", "-p", "yuanhuishan-core"])
     if r.returncode != 0:
-        print(f"[FAIL] golden 测试失败（backend={args.backend}）", file=sys.stderr)
+        print("[FAIL] yuanhuishan-core 单测失败", file=sys.stderr)
         return r.returncode
 
-    # 边界红线检查：core 内不得出现引擎类型
-    chk = run(["python3", "scripts/check_boundary.py"])
-    if chk.returncode != 0:
+    # 2) runtime：BackendRegistry 单测 + 黄金图（golden.rs 在 runtime 的 tests/ 下）
+    feat = FEATURE_MAP[args.backend]
+    r = run([
+        "cargo", "test", "-p", "yuanhuishan-runtime",
+        "--no-default-features", "--features", feat,
+    ], env=test_env)
+    if r.returncode != 0:
+        print(f"[FAIL] runtime/黄金图测试失败（backend={args.backend}）", file=sys.stderr)
+        return r.returncode
+
+    # 3) 平台层：Win32 消息 → 选区状态机集成测试（非 Windows 平台自动为空）
+    r = run(["cargo", "test", "-p", "yuanhuishan-win32"])
+    if r.returncode != 0:
+        print("[FAIL] yuanhuishan-win32 测试失败", file=sys.stderr)
+        return r.returncode
+
+    # 4) 边界红线：core 内不得出现引擎类型
+    r = run([sys.executable, os.path.join("scripts", "check_boundary.py"), ROOT])
+    if r.returncode != 0:
         print("[FAIL] boundary 红线未通过", file=sys.stderr)
-        return chk.returncode
+        return r.returncode
 
     print(f"[OK] test_quick 全绿（backend={args.backend}）")
     return 0

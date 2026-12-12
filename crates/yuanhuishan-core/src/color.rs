@@ -71,13 +71,49 @@ impl Rgba {
 /// 约定：抓屏拿到 BGRA 后只换一次序进后端像素缓冲，上屏/编码都复用这一份。
 pub fn bgra_buf_to_rgba(dst: &mut [u8], src: &[u8]) {
     debug_assert_eq!(dst.len(), src.len());
-    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
         d[0] = s[2]; // R <- BGRA 里的 R
         d[1] = s[1]; // G
         d[2] = s[0]; // B
         d[3] = s[3]; // A
     }
 }
+
+/// 抓屏 BGRA → **预乘** RGBA：换序的同时做预乘。
+///
+/// 为什么必须预乘：`rgba_bytes()` 的契约是预乘 RGBA，后端像素缓冲也是预乘的。
+/// 桌面抓屏通常 A=255（预乘等于不乘），但换成带 alpha 的缓冲时若不预乘，
+/// 后端混合会得到偏亮/偏色的结果。A=255 时本函数等价于纯换序。
+pub fn bgra_buf_to_premul_rgba(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len());
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
+        let a = s[3];
+        let mul = |c: u8| -> u8 { ((c as u16 * a as u16 + 127) / 255) as u8 };
+        d[0] = mul(s[2]);
+        d[1] = mul(s[1]);
+        d[2] = mul(s[0]);
+        d[3] = a;
+    }
+}
+
+/// 预乘 RGBA → Windows DIB 的 BGRA（上屏前一次换序）。
+/// 只换通道顺序，不动 alpha——DIB 数据本身就是预乘的。
+pub fn rgba_buf_to_bgra(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len());
+    let (dst, _) = dst.as_chunks_mut::<4>();
+    let (src, _) = src.as_chunks::<4>();
+    for (d, s) in dst.iter_mut().zip(src) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = s[3];
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -117,5 +153,32 @@ mod tests {
         let mut dst = [0u8; 4];
         bgra_buf_to_rgba(&mut dst, &src);
         assert_eq!(dst, [0x30, 0x20, 0x10, 0xFF]);
+    }
+
+    /// D4 验收：抓屏 BGRA -> 预乘 RGBA。A=255 时等价纯换序；半透明必须预乘。
+    #[test]
+    fn bgra_buf_to_premul_rgba_exact() {
+        // (B,G,R,A) = (0x00, 0x66, 0xff, 0xff) -> 不透明，纯换序
+        let src = [0x00u8, 0x66, 0xff, 0xff];
+        let mut dst = [0u8; 4];
+        bgra_buf_to_premul_rgba(&mut dst, &src);
+        assert_eq!(dst, [0xff, 0x66, 0x00, 0xff]);
+
+        // 半透明：R=255,G=102,B=0,A=128 -> (128, 51, 0, 128)
+        let src = [0x00u8, 0x66, 0xff, 0x80];
+        bgra_buf_to_premul_rgba(&mut dst, &src);
+        assert_eq!(dst, [128, 51, 0, 128]);
+    }
+
+    /// 上屏换序必须与 from_bgra 可逆（A=255 场景）。
+    #[test]
+    fn rgba_bgra_roundtrip() {
+        let rgba = [0x30u8, 0x20, 0x10, 0xFF];
+        let mut bgra = [0u8; 4];
+        rgba_buf_to_bgra(&mut bgra, &rgba);
+        assert_eq!(bgra, [0x10, 0x20, 0x30, 0xFF]);
+        let mut back = [0u8; 4];
+        bgra_buf_to_rgba(&mut back, &bgra);
+        assert_eq!(back, rgba);
     }
 }
