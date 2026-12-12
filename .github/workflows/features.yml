@@ -1,0 +1,81 @@
+# yuanhuishan UI —— 多后端 feature 组合矩阵
+# 对应文档：开发文档 §14.3 feature 编排 / 多后端文档 §1
+#
+# 当前阶段（N0，D46–D51 之前）只覆盖 runtime + tiny-skia：
+# backend-skia 需要 LLVM/Python/Ninja，日常构建刻意排除，feature 组合在 D46 再启用。
+name: Features
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: features-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------- feature powerset：runtime 的 feature 组合都能独立编译 ----------
+  powerset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      # 不含 dev-deps 的 powerset check：验证每个 feature 组合能独立编译。
+      - name: cargo hack check --feature-powerset (no dev-deps, depth 2)
+        run: >-
+          cargo hack check -p yuanhuishan-runtime
+          --feature-powerset --depth 2 --no-dev-deps
+          --exclude-features backend-skia --locked
+      # 含 dev-deps：让 tests/benches 也能在每个 feature 下编译。
+      - name: cargo hack check --each-feature (all-targets, with dev-deps)
+        run: >-
+          cargo hack check -p yuanhuishan-runtime
+          --each-feature --all-targets
+          --exclude-features backend-skia --locked
+
+  # ---------- 关键组合显式点名（可读性 + 快速定位）----------
+  named-combos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "no backend"
+            args: "--no-default-features"
+          - name: "tiny-skia only"
+            args: "--no-default-features --features backend-tiny-skia"
+          - name: "default (tiny-skia)"
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: "check runtime: ${{ matrix.name }}"
+        run: cargo check -p yuanhuishan-runtime ${{ matrix.args }} --locked
+      - name: core is engine-free
+        if: matrix.args == ''
+        run: cargo check -p yuanhuishan-core --locked

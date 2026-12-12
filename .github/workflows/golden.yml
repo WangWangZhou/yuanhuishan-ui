@@ -1,0 +1,65 @@
+# yuanhuishan UI —— 黄金图基线门禁
+# 对应文档：测试文档 §5 黄金图 / §13 双后端一致性
+#
+# 当前阶段只跑 tiny-skia 基线（skia 双跑在 D46–D51 后接入）。
+# 基线文件在 tests/baseline/Windows/100/，阈值：几何 ≥0.98 / 文字 ≥0.90 / 效果 ≥0.95。
+name: Golden
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "tests/**"
+      - "scripts/**"
+      - ".github/workflows/golden.yml"
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: golden-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  UPDATE_BASELINE: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 基线缺失时 assert_golden 会自动落盘“首轮基线”，会把回归伪装成通过。
+      - name: "Guard: baselines must exist"
+        run: |
+          for f in overlay_half selection_solid selection_dash rounded_rect toolbar blur mosaic annotations; do
+            test -f "tests/baseline/Windows/100/$f.png" || { echo "missing baseline: $f"; exit 1; }
+          done
+      - name: Run golden tests (tiny-skia)
+        run: cargo test -p yuanhuishan-runtime --no-default-features --features backend-tiny-skia --test golden --locked
+      - name: Boundary check (core engine-free)
+        run: python3 scripts/check_boundary.py .
+      - name: Upload golden artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-${{ github.sha }}
+          path: |
+            tests/baseline/
+            target/golden/
+          if-no-files-found: warn

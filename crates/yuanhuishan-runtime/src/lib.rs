@@ -36,6 +36,8 @@ pub struct BackendRegistry {
 impl BackendRegistry {
     /// 按编译期 feature 收集可用后端。加后端 = 在这里加一个 cfg 分支。
     pub fn new() -> Self {
+        // 没有启用任何后端 feature 时 register 分支全被 cfg 掉，此时不需要 mut。
+        #[allow(unused_mut)]
         let mut reg = Self {
             ctors: Vec::new(),
             bgra_ctors: Vec::new(),

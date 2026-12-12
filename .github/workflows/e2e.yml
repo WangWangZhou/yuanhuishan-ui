@@ -1,0 +1,47 @@
+# yuanhuishan UI —— Windows E2E（多屏 / DPI）
+# 对应文档：计划文档 D27 / 测试文档 §6
+#
+# GitHub 托管 runner 通常只有一块 100% 虚拟屏；没有显示器时 multi_monitor 会跳过。
+# 本机开发可用 `python scripts/test_e2e.py` 跑真实的 100%/150% 双屏矩阵。
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      - "crates/yuanhuishan-win32/**"
+      - "crates/yuanhuishan-runtime/**"
+      - "scripts/test_e2e.py"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-multimonitor:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' }}
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Enumerate displays + run multi-monitor test
+        run: python scripts/test_e2e.py
